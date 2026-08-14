@@ -1,0 +1,44 @@
+{
+  "type": "object",
+  "properties": {
+    "fields": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "category": {
+            "type": "string"
+          },
+          "questionLabel": {
+            "type": "string"
+          },
+          "fieldType": {
+            "type": "string",
+            "enum": ["text", "textarea", "select", "radio", "checkbox", "file"]
+          },
+          "options": {
+            "type": "array",
+            "items": { "type": "string" }
+          },
+          "htmlAttributes": {
+            "type": "object",
+            "properties": {
+              "name": { "type": "string" },
+              "ariaLabel": { "type": "string" },
+              "id": { "type": "string" },
+              "placeholder": { "type": "string" }
+            }
+          },
+          "sectionHeading": {
+            "type": "string"
+          },
+          "isRequired": {
+            "type": "boolean"
+          }
+        },
+        "required": ["category", "questionLabel", "fieldType", "isRequired"]
+      }
+    }
+  },
+  "required": ["fields"]
+}

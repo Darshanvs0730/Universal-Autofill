@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <title>Mock Greenhouse Form</title>
+  <style>
+    body { font-family: sans-serif; padding: 20px; }
+    .field { margin-bottom: 15px; }
+    label { display: block; font-weight: bold; margin-bottom: 5px; }
+    input[type="text"], input[type="email"], input[type="tel"], textarea, select {
+      width: 100%; padding: 8px; border: 1px solid #ccc;
+    }
+  </style>
+</head>
+<body>
+  <h1>Apply for a Job</h1>
+  <form id="application_form">
+    <div class="field">
+      <label for="first_name">First Name *</label>
+      <input type="text" id="first_name" name="first_name" />
+    </div>
+    <div class="field">
+      <label for="last_name">Last Name *</label>
+      <input type="text" id="last_name" name="last_name" />
+    </div>
+    <div class="field">
+      <label for="email">Email *</label>
+      <input type="email" id="email" name="email" />
+    </div>
+    <div class="field">
+      <label for="phone">Phone *</label>
+      <input type="tel" id="phone" name="phone" />
+    </div>
+    
+    <h2>Diversity & Inclusion</h2>
+    <div class="field">
+      <label for="ethnicity">Race / Ethnicity</label>
+      <select id="ethnicity" name="ethnicity">
+        <option value="">Select...</option>
+        <option value="Asian">Asian</option>
+        <option value="White">White</option>
+      </select>
+    </div>
+    <div class="field">
+      <label for="veteran">Veteran Status</label>
+      <select id="veteran" name="veteran">
+        <option value="">Select...</option>
+        <option value="Yes">Yes, I am a veteran</option>
+        <option value="No">No, I am not a veteran</option>
+      </select>
+    </div>
+
+    <h2>Consent</h2>
+    <div class="field">
+      <label>
+        <input type="checkbox" id="background_check" name="background_check" />
+        I consent to a background check.
+      </label>
+    </div>
+
+    <h2>Custom Questions</h2>
+    <div class="field">
+      <label for="custom_1">Why do you want to work here?</label>
+      <textarea id="custom_1" name="custom_1"></textarea>
+    </div>
+  </form>
+</body>
+</html>

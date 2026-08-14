@@ -1,0 +1,264 @@
+/* ══════════════════════════════════════════════════════════════
+   Options Page — Layout & Components
+   ══════════════════════════════════════════════════════════════ */
+
+.options-shell {
+  min-height: 100vh;
+  padding: var(--sp-8) var(--sp-10);
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font);
+  animation: fade-in 0.25s ease-out;
+}
+
+/* ── Header ────────────────────────────────────────────────── */
+
+.options-header {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--sp-5);
+  align-items: center;
+  margin-bottom: var(--sp-6);
+}
+
+.options-brand {
+  font-size: 24px;
+  font-weight: 700;
+  color: var(--text);
+  letter-spacing: -0.02em;
+}
+
+.options-subtitle {
+  margin-top: var(--sp-1);
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.options-chip-row {
+  display: flex;
+  gap: var(--sp-2);
+  flex-wrap: wrap;
+  margin-top: var(--sp-3);
+}
+
+.options-chip {
+  padding: 4px 10px;
+  border-radius: var(--radius-pill);
+  background: var(--bg-2);
+  border: 1px solid var(--border);
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 600;
+  transition: all 0.15s;
+}
+
+.options-chip:hover {
+  border-color: var(--border-strong);
+  color: var(--text);
+}
+
+/* ── Tabs ──────────────────────────────────────────────────── */
+
+.options-tabs {
+  display: flex;
+  gap: var(--sp-2);
+}
+
+.options-tab {
+  padding: 8px 16px;
+  border-radius: var(--radius-md);
+  border: 1px solid transparent;
+  background: transparent;
+  font-weight: 500;
+  font-size: 13px;
+  color: var(--muted);
+  cursor: pointer;
+  transition: all 0.15s;
+}
+
+.options-tab:hover {
+  background: var(--bg-2);
+  color: var(--text);
+}
+
+.options-tab:focus-visible {
+  box-shadow: 0 0 0 2px var(--surface), 0 0 0 4px var(--accent);
+}
+
+.options-tab.active {
+  background: var(--surface);
+  color: var(--accent);
+  border-color: var(--border);
+  box-shadow: var(--shadow-sm);
+  font-weight: 600;
+}
+
+/* ── Grid Layout ───────────────────────────────────────────── */
+
+.options-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.7fr) minmax(260px, 0.8fr);
+  gap: var(--sp-5);
+}
+
+.options-main,
+.options-side {
+  display: grid;
+  gap: var(--sp-4);
+  align-content: start;
+}
+
+/* ── Cards ─────────────────────────────────────────────────── */
+
+.options-card {
+  padding: var(--sp-5);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow);
+  animation: slide-up 0.3s ease backwards;
+}
+
+/* Stagger card entry */
+.options-main .options-card:nth-child(1) { animation-delay: 0.03s; }
+.options-main .options-card:nth-child(2) { animation-delay: 0.06s; }
+.options-main .options-card:nth-child(3) { animation-delay: 0.09s; }
+.options-side .options-card:nth-child(1) { animation-delay: 0.1s; }
+.options-side .options-card:nth-child(2) { animation-delay: 0.13s; }
+.options-side .options-card:nth-child(3) { animation-delay: 0.16s; }
+
+.options-card h2 {
+  margin: 0 0 var(--sp-3);
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+.options-card ol,
+.options-card p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.options-card ol {
+  padding-left: var(--sp-5);
+}
+
+/* ── Hero Card ─────────────────────────────────────────────── */
+
+.hero-card {
+  background: var(--surface);
+}
+
+.hero-card-head {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--sp-4);
+  align-items: flex-start;
+  margin-bottom: var(--sp-4);
+}
+
+.hero-card-kicker {
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.1em;
+  color: var(--muted-2);
+  margin-bottom: var(--sp-2);
+}
+
+/* ── Review Stats ──────────────────────────────────────────── */
+
+.review-stats {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--sp-3);
+}
+
+.review-stat {
+  background: var(--surface-strong);
+  border-radius: var(--radius-md);
+  padding: var(--sp-3) var(--sp-4);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  border: 1px solid var(--border);
+}
+
+.review-stat strong {
+  display: block;
+  font-size: 22px;
+  font-weight: 700;
+  line-height: 1;
+  color: var(--text);
+}
+
+.review-stat span {
+  display: block;
+  margin-top: 2px;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 500;
+}
+
+.review-stat.good strong {
+  color: var(--accent);
+}
+
+/* ── Workspaces ────────────────────────────────────────────── */
+
+.review-workspace,
+.settings-workspace {
+  display: grid;
+  gap: var(--sp-4);
+}
+
+/* ── Empty State ───────────────────────────────────────────── */
+
+.options-empty {
+  padding: var(--sp-10) var(--sp-5);
+  text-align: center;
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--radius-lg);
+  background: var(--bg-2);
+}
+
+.options-empty-title {
+  font-size: 16px;
+  font-weight: 600;
+  margin-bottom: var(--sp-2);
+  color: var(--text);
+}
+
+/* ── Action Strip ──────────────────────────────────────────── */
+
+.action-strip {
+  display: flex;
+  gap: var(--sp-3);
+  flex-wrap: wrap;
+}
+
+/* ── Responsive ────────────────────────────────────────────── */
+
+@media (max-width: 1200px) {
+  .options-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .options-header {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+
+  .review-stats {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 768px) {
+  .options-shell {
+    padding: var(--sp-5);
+  }
+}

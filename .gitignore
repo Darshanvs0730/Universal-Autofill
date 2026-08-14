@@ -1,0 +1,17 @@
+# Dependencies
+node_modules/
+
+# Build outputs
+dist/
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# Logs & temp test scripts
+*.log
+test-gform*
+
+# IDE & Editor files
+.vscode/
+.idea/

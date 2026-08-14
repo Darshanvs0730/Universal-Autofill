@@ -1,0 +1,164 @@
+[
+  {
+    "platform": "Greenhouse",
+    "name": "first_name",
+    "label": "First Name",
+    "type": "text",
+    "options": []
+  },
+  {
+    "platform": "Greenhouse",
+    "name": "last_name",
+    "label": "Last Name",
+    "type": "text",
+    "options": []
+  },
+  {
+    "platform": "Greenhouse",
+    "name": "email",
+    "label": "Email",
+    "type": "email",
+    "options": []
+  },
+  {
+    "platform": "Greenhouse",
+    "name": "phone",
+    "label": "Phone",
+    "type": "tel",
+    "options": []
+  },
+  {
+    "platform": "Greenhouse",
+    "name": "resume",
+    "label": "Resume/CV",
+    "type": "file",
+    "options": []
+  },
+  {
+    "platform": "Greenhouse",
+    "name": "linkedin",
+    "label": "LinkedIn Profile",
+    "type": "url",
+    "options": []
+  },
+  {
+    "platform": "Greenhouse",
+    "name": "github",
+    "label": "GitHub",
+    "type": "url",
+    "options": []
+  },
+  {
+    "platform": "Greenhouse",
+    "name": "website",
+    "label": "Website / Portfolio",
+    "type": "url",
+    "options": []
+  },
+  {
+    "platform": "Greenhouse",
+    "name": "eeo_gender",
+    "label": "Gender",
+    "type": "select",
+    "options": [
+      "Male",
+      "Female",
+      "Decline to self-identify",
+      "Non-binary"
+    ]
+  },
+  {
+    "platform": "Greenhouse",
+    "name": "eeo_race",
+    "label": "Race/Ethnicity",
+    "type": "select",
+    "options": [
+      "Hispanic or Latino",
+      "White (Not Hispanic or Latino)",
+      "Black or African American (Not Hispanic or Latino)",
+      "Native Hawaiian or Other Pacific Islander (Not Hispanic or Latino)",
+      "Asian (Not Hispanic or Latino)",
+      "American Indian or Alaska Native (Not Hispanic or Latino)",
+      "Two or More Races (Not Hispanic or Latino)",
+      "Decline to self-identify"
+    ]
+  },
+  {
+    "platform": "Greenhouse",
+    "name": "eeo_veteran",
+    "label": "Veteran Status",
+    "type": "select",
+    "options": [
+      "I am not a protected veteran",
+      "I identify as one or more of the classifications of a protected veteran",
+      "I decline to self-identify"
+    ]
+  },
+  {
+    "platform": "Greenhouse",
+    "name": "eeo_disability",
+    "label": "Disability Status",
+    "type": "select",
+    "options": [
+      "Yes, I have a disability (or previously had a disability)",
+      "No, I don't have a disability",
+      "I don't wish to answer"
+    ]
+  },
+  {
+    "platform": "Lever",
+    "name": "name",
+    "label": "Full Name",
+    "type": "text",
+    "options": []
+  },
+  {
+    "platform": "Lever",
+    "name": "email",
+    "label": "Email",
+    "type": "email",
+    "options": []
+  },
+  {
+    "platform": "Lever",
+    "name": "phone",
+    "label": "Phone",
+    "type": "tel",
+    "options": []
+  },
+  {
+    "platform": "Lever",
+    "name": "org",
+    "label": "Current Company",
+    "type": "text",
+    "options": []
+  },
+  {
+    "platform": "Lever",
+    "name": "urls[LinkedIn]",
+    "label": "LinkedIn URL",
+    "type": "url",
+    "options": []
+  },
+  {
+    "platform": "Lever",
+    "name": "urls[GitHub]",
+    "label": "GitHub URL",
+    "type": "url",
+    "options": []
+  },
+  {
+    "platform": "Lever",
+    "name": "urls[Portfolio]",
+    "label": "Portfolio URL",
+    "type": "url",
+    "options": []
+  },
+  {
+    "platform": "Lever",
+    "name": "cards[0][degree]",
+    "label": "Degree",
+    "type": "text",
+    "options": []
+  }
+]
