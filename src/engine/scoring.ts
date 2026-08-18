@@ -1,5 +1,6 @@
-import type { AmbiguityEntry, ConfidenceBand, FieldContext, FieldPrediction, ProfileRecord, CanonicalField } from '../shared/types';
-import { classifyIntent, intentToCanonical } from './intent';
+import type { AmbiguityEntry, ConfidenceBand, ExtractedQuestion, FieldPrediction, ProfileRecord, CanonicalField } from '../shared/types';
+import { PipelineObserver } from './inspector';
+import { classifyFieldIntent } from './intent';
 import { lookupSemanticNode, normalizeSemantic, getSemanticAliases, getSemanticOptions, semanticGraph } from './semanticGraph';
 
 function textScore(haystack: string, needles: string[]): number {
@@ -145,29 +146,70 @@ function resolveAnswer(canonicalField: string, profile: ProfileRecord): string {
     case 'diversity.disability':
       return profile.disabilityStatus ?? '';
     case 'custom.answer':
-      return profile.customAnswers['default'] ?? '';
+      return profile.customAnswers?.['default'] ?? '';
     case 'experience.previousEmployee':
     case 'employment.previousEmployer': {
-      const isFresher = profile.experienceLevel?.toLowerCase().includes('fresh') || 
-                        profile.yearsOfExperience === '0' || 
-                        profile.yearsOfExperience === 0;
+      const isFresher = profile.experienceLevel?.toLowerCase().includes('fresh') ||
+                        profile.yearsOfExperience === '0';
       return isFresher ? 'No' : '';
     }
     case 'personal.ssn':
       return profile.ssn ?? '';
+    case 'preferences.flexibility':
+      return 'Yes';
+    case 'preferences.relocation':
+      return 'Yes';
+    case 'preferences.officeAttendance':
+      return 'Yes';
+    case 'skill.restApi':
+      return profile.technicalAnswers?.['restApi'] ?? profile.technicalAnswers?.['general'] ?? '';
+    case 'skill.httpStatus':
+      return profile.technicalAnswers?.['httpStatus'] ?? profile.technicalAnswers?.['general'] ?? '';
+    case 'skill.aiUsage':
+      return profile.technicalAnswers?.['aiUsage'] ?? profile.technicalAnswers?.['general'] ?? '';
+    case 'skill.sqlExperience':
+      return profile.technicalAnswers?.['sqlExperience'] ?? profile.technicalAnswers?.['general'] ?? '';
+    case 'skill.debuggingExperience':
+      return profile.technicalAnswers?.['debuggingExperience'] ?? profile.technicalAnswers?.['general'] ?? '';
+    case 'skill.englishCommunication':
+      return 'Fluent';
+    case 'skill.languageProficiency':
+      return 'English (Fluent)';
+    case 'skill.ticketPrioritization':
+      return profile.technicalAnswers?.['ticketPrioritization'] ?? profile.technicalAnswers?.['general'] ?? '';
+    case 'technical.general':
+      return profile.technicalAnswers?.['general'] ?? '';
+    case 'behavioral.general':
+      return profile.behavioralAnswers?.['general'] ?? '';
+    case 'behavioral.leadership':
+      return profile.behavioralAnswers?.['leadership'] ?? profile.behavioralAnswers?.['general'] ?? '';
+    case 'behavioral.conflict':
+      return profile.behavioralAnswers?.['conflict'] ?? profile.behavioralAnswers?.['general'] ?? '';
+    case 'behavioral.problemSolving':
+      return profile.behavioralAnswers?.['problemSolving'] ?? profile.behavioralAnswers?.['general'] ?? '';
+    case 'behavioral.technicalChallenge':
+      return profile.behavioralAnswers?.['technicalChallenge'] ?? profile.behavioralAnswers?.['general'] ?? '';
+    case 'behavioral.learning':
+      return profile.behavioralAnswers?.['learning'] ?? profile.behavioralAnswers?.['general'] ?? '';
+    case 'behavioral.ownership':
+      return profile.behavioralAnswers?.['ownership'] ?? profile.behavioralAnswers?.['general'] ?? '';
+    case 'behavioral.communication':
+      return profile.behavioralAnswers?.['communication'] ?? profile.behavioralAnswers?.['general'] ?? '';
     default:
       return '';
   }
 }
 
-function inferCanonical(context: FieldContext) {
-  const text = [context.label, context.placeholder, context.ariaLabel, context.nearbyText, context.sectionHeading, context.nameAttr, context.idAttr].filter(Boolean).join(' ');
-  const label = context.label || context.placeholder || context.ariaLabel || context.nameAttr || context.idAttr;
-  const node = lookupSemanticNode(text, label, context.sectionHeading);
+function inferCanonical(context: ExtractedQuestion) {
+  const validNameAttr = context.nameAttr && !/^entry\.\d+$/.test(context.nameAttr) ? context.nameAttr : undefined;
+  const validIdAttr = context.idAttr && !/^i\d+$/.test(context.idAttr) ? context.idAttr : undefined;
+  
+  const text = [context.questionText, validNameAttr, validIdAttr].filter(Boolean).join(' ');
+  const node = lookupSemanticNode(text, context.questionText, undefined);
   return node?.canonicalField ?? null;
 }
 
-function resolveCandidateCanonical(context: FieldContext) {
+function resolveCandidateCanonical(context: ExtractedQuestion) {
   return inferCanonical(context) ?? null;
 }
 
@@ -178,12 +220,18 @@ function hasAnswer(canonicalField: string, profile: ProfileRecord) {
   return Boolean(answer);
 }
 
-export function predictField(context: FieldContext, profile: ProfileRecord): FieldPrediction | null {
-  const combined = normalizeSemantic([context.label, context.placeholder, context.ariaLabel, context.nearbyText, context.sectionHeading, context.nameAttr, context.idAttr].filter(Boolean).join(' '));
+export function predictField(context: ExtractedQuestion, profile: ProfileRecord): FieldPrediction | null {
+  const t0 = performance.now();
+  const validNameAttr = context.nameAttr && !/^entry\.\d+$/.test(context.nameAttr) ? context.nameAttr : undefined;
+  const validIdAttr = context.idAttr && !/^i\d+$/.test(context.idAttr) ? context.idAttr : undefined;
+
+  const combined = normalizeSemantic([context.questionText, validNameAttr, validIdAttr].filter(Boolean).join(' '));
   if (!combined) return null;
 
-  const intent = classifyIntent(context);
-  const canonicalField = resolveCandidateCanonical(context) ?? intentToCanonical(intent) ?? null;
+  // Run the 6-Layer Intent Classification Pipeline
+  const pipelineResult = classifyFieldIntent(context);
+  const { intent, canonicalField, source, confidence: pipelineConfidence, reasoning } = pipelineResult;
+
   if (!canonicalField) return null;
 
   const aliases = getSemanticAliases(canonicalField as any);
@@ -196,38 +244,26 @@ export function predictField(context: FieldContext, profile: ProfileRecord): Fie
 
   const ruleBoost = textScore(normalizeSemantic(context.fieldType ?? ''), ['input', 'textarea', 'select']) > 0 ? 0.12 : 0;
   
-  const labelScore = textScore(normalizeSemantic(context.label ?? ''), needles);
-  const placeholderScore = textScore(normalizeSemantic(context.placeholder ?? ''), needles);
-  const ariaScore = textScore(normalizeSemantic(context.ariaLabel ?? ''), needles);
-  const contextScore = textScore(normalizeSemantic(context.nearbyText ?? ''), needles);
-  const sectionScore = textScore(normalizeSemantic(context.sectionHeading ?? ''), needles);
-  const nameScore = textScore(normalizeSemantic(context.nameAttr ?? ''), needles);
-  const idScore = textScore(normalizeSemantic(context.idAttr ?? ''), needles);
+  const questionScore = textScore(normalizeSemantic(context.questionText), needles);
+  const nameScore = textScore(normalizeSemantic(validNameAttr ?? ''), needles);
+  const idScore = textScore(normalizeSemantic(validIdAttr ?? ''), needles);
 
   // Group all alias-based scores into a single aliasBoost by taking the MAX instead of SUM
   // This stops the "echo chamber" of the same signal counting multiple times
   const aliasBoost = Math.max(
-    labelScore * 0.7,
+    questionScore * 0.8,
     nameScore * 0.7,
-    idScore * 0.7,
-    placeholderScore * 0.14,
-    ariaScore * 0.16,
-    contextScore * 0.12,
-    sectionScore * 0.1
+    idScore * 0.7
   );
   
-  // An exact match means the field label/placeholder contains or equals the alias (e.g., "10th Marks obtained ( In % ex. 80 , 65, 54 )")
   const isExactAliasMatch = needles.some((n) => {
     const needle = normalizeSemantic(n);
     if (!needle || needle.length < 2) return false;
-    const labelNorm = normalizeSemantic(context.label ?? '');
-    const ariaNorm = normalizeSemantic(context.ariaLabel ?? '');
-    const placeholderNorm = normalizeSemantic(context.placeholder ?? '');
-    const nameNorm = normalizeSemantic(context.nameAttr ?? '');
-    const idNorm = normalizeSemantic(context.idAttr ?? '');
+    const qNorm = normalizeSemantic(context.questionText);
+    const nameNorm = normalizeSemantic(validNameAttr ?? '');
+    const idNorm = normalizeSemantic(validIdAttr ?? '');
     
-    if (labelNorm === needle || ariaNorm === needle || placeholderNorm === needle || nameNorm === needle || idNorm === needle) return true;
-    if (needle.length >= 4 && (labelNorm.includes(needle) || ariaNorm.includes(needle) || placeholderNorm.includes(needle))) return true;
+    if (qNorm === needle || nameNorm === needle || idNorm === needle) return true;
     return false;
   });
 
@@ -238,17 +274,20 @@ export function predictField(context: FieldContext, profile: ProfileRecord): Fie
   const yesNoBoost = context.options?.some((option) => /^(yes|no|true|false)$/i.test(option.trim())) ? 0.08 : 0;
   const enumBoost = optionBoost + yesNoBoost;
 
-  // Semantic lookup boost
-  const isSemanticMatch = inferCanonical(context) !== null;
-  const semanticMatch = isSemanticMatch ? 0.18 : 0;
-
-  let confidence = 0.45 + ruleBoost + aliasBoost + enumBoost + semanticMatch;
+  // If the pipeline matched a high-confidence rule (ATS, Context, Question, Behavior), 
+  // start with its confidence. Otherwise, compute purely off semantics.
+  let confidence = source === 'semantic' 
+    ? 0.45 + ruleBoost + aliasBoost + enumBoost + 0.18
+    : pipelineConfidence + enumBoost + ruleBoost;
 
   // Phase 2 Step 3 (Redux): Circular Confidence Fix
   // If the semantic guesser identified the field, but it was NOT an exact match
   // (e.g. "Spouse First Name" matching "First Name"), we strictly cap it to the review band
-  // UNLESS a highly-specific independent signal like enumBoost is present.
-  if (isSemanticMatch && !isExactAliasMatch && enumBoost === 0) {
+  // UNLESS a highly-specific independent signal like optionBoost is present.
+  // NOTE: yesNoBoost is intentionally excluded from the cap-bypass condition. Yes/no presence
+  // is a generic signal (many fields have yes/no options) and should NOT override the review
+  // cap — only actual expected-option overlap (optionBoost) qualifies.
+  if (source === 'semantic' && !isExactAliasMatch && optionBoost === 0) {
     confidence = Math.min(confidence, 0.80); // Strict cap to review band
   }
 
@@ -271,46 +310,65 @@ export function predictField(context: FieldContext, profile: ProfileRecord): Fie
     confidence = 0.95;
   }
 
+  // Yes/No screening questions get a boost when options exist
+  if (canonicalField === 'preferences.flexibility' || canonicalField === 'preferences.relocation' || canonicalField === 'preferences.officeAttendance') {
+    if (context.options?.some(o => /^(yes|true)$/i.test(o.trim()))) {
+      confidence = Math.max(confidence, 0.88);
+    }
+  }
+
   // employment.previousEmployer gets a fixed "No" always
   if (canonicalField === 'employment.previousEmployer') {
     confidence = 0.90;
-  }
-  
-  if (canonicalField === 'experience.previousEmployee') {
-    confidence = Math.max(confidence, 0.90);
   }
 
   if (confidence < 0.50) return null;
   if (!hasAnswer(canonicalField, profile)) return null;
 
-  // A3: Compute ambiguity — find runner-up candidate among all semantic nodes
   let runnerUpField: string | null = null;
   let runnerUpScore = 0;
-  const combinedText = [context.label, context.placeholder, context.ariaLabel, context.nearbyText].filter(Boolean).join(' ');
+  const candidates: import('../shared/inspectorTypes').CandidateReport[] = [];
   for (const node of semanticGraph) {
     if (node.canonicalField === canonicalField) continue;
     const nodeAliases = getSemanticAliases(node.canonicalField as any);
     const nodeNeedles = Array.from(new Set([node.canonicalField, ...nodeAliases]));
-    const nodeScore = textScore(normalizeSemantic(context.label ?? ''), nodeNeedles) * 0.7
-      + textScore(normalizeSemantic(context.placeholder ?? ''), nodeNeedles) * 0.14
-      + textScore(normalizeSemantic(context.nearbyText ?? ''), nodeNeedles) * 0.12;
+    const nodeScore = textScore(normalizeSemantic(context.questionText), nodeNeedles) * 0.8;
+    if (nodeScore > 0) {
+      candidates.push({ canonicalField: node.canonicalField, score: nodeScore, rejected: true });
+    }
     if (nodeScore > runnerUpScore) {
       runnerUpScore = nodeScore;
       runnerUpField = node.canonicalField;
     }
   }
+  candidates.sort((a, b) => b.score - a.score);
+  PipelineObserver.recordCandidates(candidates.slice(0, 10));
+
   const delta = confidence - (0.45 + runnerUpScore);
   const ambiguity: AmbiguityEntry | undefined =
     runnerUpField !== null && delta < 0.15
-      ? { fieldId: '', label: context.label ?? '', winner: canonicalField, winnerScore: confidence, runnerUp: runnerUpField, runnerUpScore: 0.45 + runnerUpScore, delta }
+      ? { fieldId: '', label: context.questionText, winner: canonicalField, winnerScore: confidence, runnerUp: runnerUpField, runnerUpScore: 0.45 + runnerUpScore, delta }
       : undefined;
+
+  // We don't recordFinal here because we don't know the Fill decision yet. We just record Confidence stage.
+  PipelineObserver.recordStage({
+    stageName: 'Confidence',
+    timeMs: performance.now() - t0,
+    matched: true,
+    confidenceBefore: pipelineConfidence,
+    confidenceAfter: confidence,
+    reason: `Base: ${pipelineConfidence}, OptionBoost: ${optionBoost}, YesNoBoost: ${yesNoBoost}, RuleBoost: ${ruleBoost}, AliasBoost: ${aliasBoost}`
+  });
 
   return {
     canonicalField,
     confidence,
     recommendedAnswer: resolveAnswer(canonicalField, profile),
-    reasoning: `Mapped through intent ${intent} with semantic/context support`,
-    source: resolveCandidateCanonical(context) ? 'semantic' : 'context',
+    reasoning,
+    source,
+    intent,
+    intentSource: source,
+    originalQuestion: context.questionText,
     ambiguity,
   } as FieldPrediction & { ambiguity?: AmbiguityEntry };
 }

@@ -11,7 +11,7 @@ export function ReviewPanel({ session }: { session?: AutofillSession }) {
   }
 
   const detected = session.results.length;
-  const filled = session.results.filter(r => r.outcome === 'verified' || r.outcome === 'applied_unverified').length;
+  const filled = session.results.filter(r => r.outcome === 'VERIFIED_SUCCESS').length;
   const needReview = session.results.filter(r => r.band === 'review').length;
 
   return (
@@ -26,11 +26,18 @@ export function ReviewPanel({ session }: { session?: AutofillSession }) {
         {session.results.map((result, i) => {
           const confidenceScore = result.prediction ? Math.round(result.prediction.confidence * 100) : 0;
           const tone = result.band === 'auto' ? 'good' : result.band === 'review' ? 'warn' : 'muted';
-          
+
+          // Never show invented generic names ("Free Text" / "custom.freeText"):
+          // prefer the originally extracted question for free-form fields.
+          const canonical = result.prediction?.canonicalField;
+          const isGenericCanonical = !!canonical && (/^custom\./.test(canonical) || /^behavioral\./.test(canonical) || /^technical\./.test(canonical) || /^skill\./.test(canonical));
+          const original = (result.prediction?.originalQuestion ?? '').trim();
+          const label = isGenericCanonical && original.length > 1 ? original : (canonical || result.fieldId);
+
           return (
             <div className="review-row" key={result.fieldId || i}>
               <div>
-                <span>{result.prediction?.canonicalField || result.fieldId}</span>
+                <span>{label}</span>
                 <strong>{result.prediction?.recommendedAnswer || '(empty)'}</strong>
               </div>
               <em className={tone}>{confidenceScore}%</em>

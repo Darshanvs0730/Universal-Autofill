@@ -1,6 +1,6 @@
 import type { CanonicalField, FieldPrediction, ProfileRecord } from '../shared/types';
 
-export type ControlKind = 'text' | 'textarea' | 'select' | 'radio' | 'checkbox' | 'combobox' | 'iframe';
+export type ControlKind = 'text' | 'textarea' | 'select' | 'radio' | 'checkbox' | 'combobox' | 'iframe' | 'file';
 
 export interface ControlTarget {
   /** The element discovered by the collector. This may be an ARIA widget rather
@@ -36,7 +36,7 @@ export function resolveControlValue(prediction: FieldPrediction, control: Contro
   const answer = prediction.recommendedAnswer;
   if (!answer) return null;
 
-  if (control.kind === 'text' || control.kind === 'textarea' || control.kind === 'combobox') {
+  if (control.kind === 'text' || control.kind === 'textarea' || control.kind === 'combobox' || control.kind === 'file') {
     return answer;
   }
 

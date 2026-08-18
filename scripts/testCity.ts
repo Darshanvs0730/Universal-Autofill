@@ -1,5 +1,4 @@
-import { predictField } from './src/engine/scoring';
-import { extractContext } from './src/engine/collector';
+import { predictField } from '../src/engine/scoring';
 
 const cityContext = {
   label: "City *",

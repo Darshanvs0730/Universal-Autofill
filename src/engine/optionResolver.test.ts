@@ -29,7 +29,7 @@ describe('optionResolver', () => {
   });
 
   it('infers boolean choice from profile answers', () => {
-    const match = resolveChoice(['Yes', 'No'], profile, []);
+    const match = resolveChoice(['Yes', 'No'], profile, [], 'workAuthorization.eligible');
     expect(match?.value).toBe('No');
   });
 });

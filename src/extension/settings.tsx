@@ -1,6 +1,7 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { clearProfile, clearSessions, getProfile, saveProfile, createEmptyProfile } from '../storage';
 import type { ProfileRecord } from '../shared/types';
+import { scrubProfileSecrets } from '../shared/types';
 
 /* ── Shared input styles using design system tokens ───────── */
 const inputStyles: React.CSSProperties = {
@@ -108,14 +109,28 @@ export function SettingsPanel() {
   const [profile, setProfile] = useState<ProfileRecord>(createEmptyProfile());
   const [isSaved, setIsSaved] = useState(false);
   const [activeTab, setActiveTab] = useState<'personal' | 'contact' | 'work' | 'education' | 'advanced'>('personal');
+  const [developerMode, setDeveloperMode] = useState(false);
+  // PROFILE BUG FIX: the saved profile loads ASYNCHRONOUSLY. Before it lands, `profile`
+  // holds only the empty skeleton. Saving during that window (or unguarded effects
+  // firing on mount) wrote the skeleton over the real saved profile. Until hydration
+  // completes, saves are blocked and the loaded values always re-seed state.
+  const profileLoadedRef = useRef(false);
 
   useEffect(() => {
+    if (typeof chrome !== 'undefined' && chrome.storage) {
+      chrome.storage.local.get('developerMode', (res) => {
+        setDeveloperMode(!!res.developerMode);
+      });
+    }
     getProfile().then((p) => {
+      // Always seed from storage — even an empty profile means "loaded".
       if (p) setProfile(p);
+      profileLoadedRef.current = true;
     });
   }, []);
 
   const handleSaveProfile = async () => {
+    if (!profileLoadedRef.current) return; // never persist pre-load state
     await saveProfile(profile);
     setIsSaved(true);
     setTimeout(() => setIsSaved(false), 3000);
@@ -209,6 +224,12 @@ export function SettingsPanel() {
               <SelectRow label="Title" options={['Mr.', 'Ms.', 'Mrs.', 'Dr.', 'Prof.']} value={profile.title} onChange={(val) => updateProfile('title', val)} />
               <SelectRow label="Gender" options={['Male', 'Female', 'Non-binary', 'Prefer not to say']} value={profile.gender} onChange={(val) => updateProfile('gender', val)} />
             </div>
+
+            <h4 style={{ ...sectionTitle, marginTop: '8px' }}>Authorization</h4>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
+              <SelectRow label="Eligible to work" options={['Yes', 'No']} value={profile.workAuthorization} onChange={(val) => updateProfile('workAuthorization', val)} />
+              <SelectRow label="Requires Visa Sponsorship" options={['Yes', 'No']} value={profile.visaStatus} onChange={(val) => updateProfile('visaStatus', val)} />
+            </div>
           </div>
         )}
 
@@ -258,6 +279,15 @@ export function SettingsPanel() {
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
                 <InputRow label="Years of experience" placeholder="e.g. 3" value={profile.yearsOfExperience} onChange={(val) => updateProfile('yearsOfExperience', val)} />
                 <SelectRow label="Experience level" options={['Fresher', 'Junior', 'Mid', 'Senior', 'Lead']} value={profile.experienceLevel} onChange={(val) => updateProfile('experienceLevel', val)} />
+              </div>
+            </div>
+
+            <div style={sectionStyle}>
+              <h4 style={sectionTitle}>Preferences</h4>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
+                <InputRow label="Salary expectation" placeholder="e.g. 100000" value={profile.salaryExpectation} onChange={(val) => updateProfile('salaryExpectation', val)} />
+                <InputRow label="Notice period" placeholder="e.g. 2 weeks" value={profile.noticePeriod} onChange={(val) => updateProfile('noticePeriod', val)} />
+                <SelectRow label="Work mode" options={['Remote', 'Hybrid', 'On-site']} value={profile.workMode} onChange={(val) => updateProfile('workMode', val)} />
               </div>
             </div>
 
@@ -355,6 +385,29 @@ export function SettingsPanel() {
         {/* ── Advanced ──────────────────────────────────── */}
         {activeTab === 'advanced' && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+            
+            {/* Developer Mode */}
+            <div style={sectionStyle}>
+              <h4 style={sectionTitle}>Developer Mode</h4>
+              <p style={{ fontSize: '13px', color: 'var(--muted)', lineHeight: 1.6, margin: '0 0 12px 0' }}>
+                Enable advanced observability tools for the autofill engine.
+              </p>
+              <label style={{ display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer' }}>
+                <input 
+                  type="checkbox" 
+                  checked={developerMode}
+                  onChange={(e) => {
+                    const val = e.target.checked;
+                    setDeveloperMode(val);
+                    if (typeof chrome !== 'undefined' && chrome.storage) {
+                      chrome.storage.local.set({ developerMode: val });
+                    }
+                  }}
+                />
+                <span style={{ fontSize: '14px', color: 'var(--text)', fontWeight: 500 }}>Enable Pipeline Inspector</span>
+              </label>
+            </div>
+
             {/* Privacy */}
             <div style={sectionStyle}>
               <h4 style={sectionTitle}>Privacy</h4>
@@ -368,7 +421,9 @@ export function SettingsPanel() {
               <h4 style={sectionTitle}>Data Management</h4>
               <div style={{ display: 'flex', gap: '8px', marginBottom: '12px' }}>
                 <button className="popup-btn secondary" style={{ width: 'auto', padding: '8px 16px', fontSize: '13px' }} onClick={() => {
-                  const data = JSON.stringify(profile, null, 2);
+                  // SECURITY: strip machine credentials before export — an exported JSON file must
+                  // never carry an embedded API key (see scrubProfileSecrets / PROFILE_SECRET_FIELDS).
+                  const data = JSON.stringify(scrubProfileSecrets(profile), null, 2);
                   const blob = new Blob([data], { type: 'application/json' });
                   const url = URL.createObjectURL(blob);
                   const a = document.createElement('a');
@@ -389,9 +444,15 @@ export function SettingsPanel() {
                         try {
                           const json = JSON.parse(ev.target?.result as string);
                           if (json && typeof json === 'object') {
-                            Object.assign(profile, json);
-                            void handleSaveProfile();
-                            alert('Profile imported successfully!');
+                            // SECURITY: importing a foreign profile file must not smuggle machine
+                            // credentials into this profile — scrub before merging.
+                            const merged = { ...profile, ...scrubProfileSecrets(json) };
+                            setProfile(merged);
+                            saveProfile(merged).then(() => {
+                              setIsSaved(true);
+                              setTimeout(() => setIsSaved(false), 3000);
+                              alert('Profile imported successfully!');
+                            });
                           }
                         } catch (err) {
                           alert('Invalid profile JSON');
@@ -412,7 +473,11 @@ export function SettingsPanel() {
               <div style={{ display: 'flex', gap: '8px' }}>
                 <button className="popup-btn danger" style={{ width: 'auto', padding: '8px 16px', fontSize: '13px' }} onClick={() => {
                   if (confirm('Are you sure you want to clear your profile? This cannot be undone.')) {
-                    void chrome.storage.local.remove('autofill_profile').then(() => window.location.reload());
+                    // PROFILE BUG FIX: the old handler removed chrome.storage.local['autofill_profile'] —
+                    // a key that was never the real profile store (profiles live encrypted in
+                    // IndexedDB under 'profile'). It silently did nothing AND skipped the state
+                    // reset. Route through the single storage-layer clear instead.
+                    void handleClearProfile();
                   }
                 }}>Clear Profile</button>
                 <button className="popup-btn danger" style={{ width: 'auto', padding: '8px 16px', fontSize: '13px' }} onClick={() => void handleClearSessions()}>Clear Sessions</button>

@@ -1,12 +1,12 @@
-import type { FieldContext, FieldPrediction, ProfileRecord, CanonicalField } from '../shared/types';
+import type { ExtractedQuestion, FieldPrediction, ProfileRecord, CanonicalField } from '../shared/types';
 import { getConfidenceBand, predictField } from './scoring';
 import { getChoiceAnswer, resolveControlValue, type ControlTarget } from './controls';
 
-export function analyzeField(context: FieldContext, profile: ProfileRecord): FieldPrediction | null {
+export function analyzeField(context: ExtractedQuestion, profile: ProfileRecord): FieldPrediction | null {
   return predictField(context, profile);
 }
 
-export function planControlFill(context: FieldContext, profile: ProfileRecord, control: ControlTarget) {
+export function planControlFill(context: ExtractedQuestion, profile: ProfileRecord, control: ControlTarget) {
   if (control.kind === 'iframe') {
     return { prediction: null, band: 'skip' as const, value: null, outcome: 'inaccessible', diagnosticReason: 'cross-origin-iframe' };
   }

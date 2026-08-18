@@ -10,25 +10,24 @@ describe('Bitrix24 fields debug 2', () => {
     } as any;
     
     const tests = [
-      { label: 'Graduation Year *', fieldType: 'select' },
-      { label: 'Year of experience *', fieldType: 'select' },
-      { label: 'Resume Link *', fieldType: 'input' }
+      { questionText: 'Graduation Year *', fieldType: 'select' , confidence: 1, source: 'test', distance: 0 },
+      { questionText: 'Year of experience *', fieldType: 'select' , confidence: 1, source: 'test', distance: 0 },
+      { questionText: 'Resume Link *', fieldType: 'input' , confidence: 1, source: 'test', distance: 0 }
     ];
 
     for (const t of tests) {
       const pred = predictField({
-        label: t.label,
-        fieldType: t.fieldType,
-      } as any, mockProfile);
+        questionText: t.questionText,
+        fieldType: t.fieldType, confidence: 1, source: 'test', distance: 0 } as any, mockProfile);
       
-      console.log(`${t.label} -> ${pred?.canonicalField} | Confidence: ${pred?.confidence}`);
+
       if (!pred) {
         // Test why it failed
-        const testContext = { label: t.label, fieldType: t.fieldType };
-        const text = [testContext.label].join(' ');
+        const testContext = { questionText: t.questionText, fieldType: t.fieldType , confidence: 1, source: 'test', distance: 0 };
+        const text = [testContext.questionText].join(' ');
         const normalize = (value: string) => value.trim().toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
         const normalized = normalize(text);
-        console.log(`  Failed. normalized label: "${normalized}"`);
+
       }
     }
   });

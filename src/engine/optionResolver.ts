@@ -58,11 +58,19 @@ function inferBoolean(options: string[], answers: string[]): OptionMatch | null 
   return fallback ? { value: fallback.raw, confidence: 0.86, reason: 'boolean-infer' } : null;
 }
 
-export function resolveChoice(options: string[], profile: ProfileRecord, candidates: string[]) {
+export function resolveChoice(options: string[], profile: ProfileRecord, candidates: string[], canonicalField?: string) {
   const direct = findBest(options, candidates);
   if (direct) return direct;
 
-  const booleanFromProfile = inferBoolean(options, [profile.workAuthorization ?? '', profile.visaStatus ?? '', ...candidates]);
+  const authFields = ['workAuthorization.eligible', 'visaStatus.required'];
+  const profileBoolAnswers = [...candidates];
+  
+  if (canonicalField && authFields.includes(canonicalField)) {
+    profileBoolAnswers.push(profile.workAuthorization ?? '');
+    profileBoolAnswers.push(profile.visaStatus ?? '');
+  }
+
+  const booleanFromProfile = inferBoolean(options, profileBoolAnswers);
   if (booleanFromProfile) return booleanFromProfile;
 
   return null;

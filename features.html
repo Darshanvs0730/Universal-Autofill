@@ -1,0 +1,84 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Features Section</title>
+    <style>
+        :root {
+            --surface-0: #f8f9fa;
+            --surface-1: #ffffff;
+            --surface-2: #f0f1f3;
+            --on-surface: #1a1c1e;
+            --primary: #00639b;
+            --shadow-sm: 0 1px 2px rgba(0,0,0,0.12);
+            --shadow-md: 0 4px 6px -1px rgba(0,0,0,0.1), 0 2px 4px -1px rgba(0,0,0,0.06);
+            --radius-md: 16px;
+            --font-main: 'Inter', system-ui, sans-serif;
+        }
+
+        body {
+            background-color: var(--surface-0);
+            color: var(--on-surface);
+            font-family: var(--font-main);
+            line-height: 1.6;
+            margin: 0;
+            padding: 4rem 2rem;
+        }
+
+        .features-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+            gap: 2rem;
+            max-width: 1200px;
+            margin: 0 auto;
+        }
+
+        .card {
+            background: var(--surface-1);
+            padding: 2.5rem;
+            border-radius: var(--radius-md);
+            box-shadow: var(--shadow-sm);
+            transition: transform 0.3s ease, box-shadow 0.3s ease;
+            border: 1px solid rgba(0,0,0,0.05);
+        }
+
+        .card:hover {
+            transform: translateY(-4px);
+            box-shadow: var(--shadow-md);
+        }
+
+        .card h3 {
+            font-size: 1.5rem;
+            font-weight: 700;
+            margin-bottom: 1rem;
+            color: var(--primary);
+        }
+
+        .card p {
+            color: #444;
+            font-size: 1rem;
+        }
+    </style>
+</head>
+<body>
+
+    <section class="features-grid">
+        <article class="card">
+            <h3>Seamless Integration</h3>
+            <p>Connect your existing tools with our robust API, ensuring a smooth workflow without needing to switch between different platforms.</p>
+        </article>
+
+        <article class="card">
+            <h3>Advanced Analytics</h3>
+            <p>Gain deep insights into your performance metrics with our bespoke data visualization engine, tailored to your unique requirements.</p>
+        </article>
+
+        <article class="card">
+            <h3>Security First</h3>
+            <p>Built with enterprise-grade encryption and rigorous compliance standards, your data remains secure and private at all times.</p>
+        </article>
+    </section>
+
+</body>
+</html>

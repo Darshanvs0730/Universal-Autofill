@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { lookupSemanticNode } from './semanticGraph';
+import { lookupSemanticNode, normalizeSemantic } from './semanticGraph';
 
 describe('semanticGraph', () => {
   it('detects phone aliases', () => {
@@ -15,8 +15,28 @@ describe('semanticGraph', () => {
   });
 
   it('debug country code', () => {
-    console.log('Test 1:', lookupSemanticNode('Phone Number Country/Region code'));
-    console.log('Test 2:', lookupSemanticNode('Country/Region code'));
-    console.log('Test 3:', lookupSemanticNode('Phone Number'));
+
+
+
+  });
+  
+  describe('normalizeSemantic', () => {
+    it('strips bare e.g. / ex. / i.e. fragments', () => {
+      expect(normalizeSemantic('Address e.g. 123 Main St')).toBe('address');
+      expect(normalizeSemantic('Salary ex. 50000')).toBe('salary');
+      expect(normalizeSemantic('Degree i.e. Bachelors')).toBe('degree');
+    });
+
+    it('strips leading what is / what\'s your', () => {
+      expect(normalizeSemantic('What is your name?')).toBe('name');
+      expect(normalizeSemantic('What\'s your phone number')).toBe('phone number');
+      expect(normalizeSemantic('What is salary')).toBe('salary');
+    });
+
+    it('strips trailing optional / below', () => {
+      expect(normalizeSemantic('Resume optional')).toBe('resume');
+      expect(normalizeSemantic('Cover letter (optional)')).toBe('cover letter');
+      expect(normalizeSemantic('Upload resume below')).toBe('upload resume');
+    });
   });
 });

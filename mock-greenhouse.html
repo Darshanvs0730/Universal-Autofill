@@ -9,11 +9,16 @@
     input[type="text"], input[type="email"], input[type="tel"], textarea, select {
       width: 100%; padding: 8px; border: 1px solid #ccc;
     }
+    .hidden-select-wrap { position: relative; }
+    .hidden-select-wrap select { display: none; }
+    .rendered-select { padding: 8px; border: 1px solid #ccc; cursor: pointer; }
+    .resume-row { font-size: 12px; color: #333; }
   </style>
 </head>
 <body>
   <h1>Apply for a Job</h1>
   <form id="application_form">
+    <!-- ══ Personal ══ -->
     <div class="field">
       <label for="first_name">First Name *</label>
       <input type="text" id="first_name" name="first_name" />
@@ -26,11 +31,148 @@
       <label for="email">Email *</label>
       <input type="email" id="email" name="email" />
     </div>
+    <!-- Country as react-select style combobox (hidden input + rendered value) -->
+    <div class="field">
+      <label>Country *</label>
+      <div class="select__control">
+        <input type="text" id="country" name="country" role="combobox" autocomplete="off" />
+        <div class="select__single-value"></div>
+      </div>
+    </div>
+    <!-- Country code select + phone input (adjacent, must be treated independently) -->
+    <div class="field">
+      <label for="country_code">Phone Country Code *</label>
+      <select id="country_code" name="country_code">
+        <option value="">Select...</option>
+        <option value="+91">+91</option>
+        <option value="+1">+1</option>
+        <option value="+44">+44</option>
+      </select>
+    </div>
     <div class="field">
       <label for="phone">Phone *</label>
-      <input type="tel" id="phone" name="phone" />
+      <input type="tel" id="phone" name="phone" maxlength="10" />
     </div>
-    
+    <!-- Resume upload: file input + filename render target -->
+    <div class="field">
+      <label for="resume">Resume *</label>
+      <input type="file" id="resume" name="resume" accept=".pdf,.doc,.docx" />
+      <div class="resume-row" id="resume-filename"></div>
+    </div>
+
+    <h2>Professional</h2>
+    <!-- Hidden native select with custom rendered label (Workday-style) -->
+    <div class="field">
+      <label for="years_experience">Years of Experience *</label>
+      <div class="hidden-select-wrap">
+        <div class="rendered-select" id="years-rendered">Select...</div>
+        <select id="years_experience" name="years_experience">
+          <option value="">Select...</option>
+          <option value="0-3">0-3</option>
+          <option value="3-5">3-5</option>
+          <option value="5+">5+</option>
+        </select>
+      </div>
+    </div>
+    <div class="field">
+      <label for="shift_flexibility">Are you willing to work in shifts? *</label>
+      <select id="shift_flexibility" name="shift_flexibility">
+        <option value="">Select...</option>
+        <option value="Yes">Yes</option>
+        <option value="No">No</option>
+      </select>
+    </div>
+    <div class="field">
+      <label for="rest_api">Rate your familiarity with REST APIs *</label>
+      <select id="rest_api" name="rest_api">
+        <option value="">Select...</option>
+        <option value="1">1 - None</option>
+        <option value="2">2 - Basic</option>
+        <option value="3">3 - Intermediate</option>
+        <option value="4">4 - Advanced</option>
+        <option value="5">5 - Expert</option>
+      </select>
+    </div>
+    <div class="field">
+      <label for="english">Customer-facing English *</label>
+      <select id="english" name="english">
+        <option value="">Select...</option>
+        <option value="yes">Yes</option>
+        <option value="somewhat">Somewhat</option>
+        <option value="no">No</option>
+      </select>
+    </div>
+
+    <h2>Behavioral Questions</h2>
+    <div class="field">
+      <label for="behavioral_1">Describe a situation where you explained a technical problem to someone non-technical. *</label>
+      <textarea id="behavioral_1" name="behavioral_1"></textarea>
+    </div>
+    <div class="field">
+      <label for="behavioral_2">Tell me about a time you solved something without a clear answer. *</label>
+      <textarea id="behavioral_2" name="behavioral_2"></textarea>
+    </div>
+
+    <h2>Technical Experience</h2>
+    <div class="field">
+      <label for="ticket_priority">How do you prioritize tickets in a support queue? *</label>
+      <select id="ticket_priority" name="ticket_priority">
+        <option value="">Select...</option>
+        <option value="urgency">By customer urgency</option>
+        <option value="sla">By SLA</option>
+        <option value="queue">By queue order</option>
+      </select>
+    </div>
+    <div class="field">
+      <label for="ai_usage">How do you use AI in your day-to-day work? *</label>
+      <textarea id="ai_usage" name="ai_usage"></textarea>
+    </div>
+    <div class="field">
+      <label for="technical_exp">Describe your experience with ticketing tools</label>
+      <textarea id="technical_exp" name="technical_exp"></textarea>
+    </div>
+
+    <h2>Details</h2>
+    <div class="field">
+      <label for="current_location">Current Location *</label>
+      <input type="text" id="current_location" name="current_location" />
+    </div>
+    <div class="field">
+      <label for="relocation">Are you willing to relocate? *</label>
+      <select id="relocation" name="relocation">
+        <option value="">Select...</option>
+        <option value="yes_open">Yes, I am open to relocating</option>
+        <option value="no">No</option>
+      </select>
+    </div>
+    <div class="field">
+      <label for="office_attendance">Are you willing to work from the Bangalore office? *</label>
+      <select id="office_attendance" name="office_attendance">
+        <option value="">Select...</option>
+        <option value="yes">Yes</option>
+        <option value="hybrid">Yes, hybrid</option>
+        <option value="no">No</option>
+      </select>
+    </div>
+    <div class="field">
+      <label for="salary">Salary Expectations (in INR) *</label>
+      <input type="text" id="salary" name="salary" />
+    </div>
+    <div class="field">
+      <label for="notice_period">Notice Period *</label>
+      <select id="notice_period" name="notice_period">
+        <option value="">Select...</option>
+        <option value="immediate">Immediate</option>
+        <option value="15">15 days</option>
+        <option value="30">30 days</option>
+        <option value="60">60 days</option>
+      </select>
+    </div>
+    <div class="field">
+      <label for="linkedin">LinkedIn *</label>
+      <input type="text" id="linkedin" name="linkedin" />
+    </div>
+
     <h2>Diversity & Inclusion</h2>
     <div class="field">
       <label for="ethnicity">Race / Ethnicity</label>
@@ -63,5 +205,41 @@
       <textarea id="custom_1" name="custom_1"></textarea>
     </div>
   </form>
+  <script>
+    // Simulate a Greenhouse/React form reacting to real user-like interactions:
+    // 1. React-style combobox: when the hidden input receives input events, render the
+    //    selected value into the visible chip (as react-select would).
+    (function () {
+      var country = document.getElementById('country');
+      var chip = document.querySelector('.select__single-value');
+      country.addEventListener('input', function () {
+        chip.textContent = country.value;
+      });
+      country.addEventListener('change', function () {
+        chip.textContent = country.value;
+      });
+    })();
+    // 2. Custom rendered select: when the hidden native select changes, the page
+    //    renders the OPTION TEXT (not the value) into the visible widget.
+    (function () {
+      var sel = document.getElementById('years_experience');
+      var rendered = document.getElementById('years-rendered');
+      sel.addEventListener('change', function () {
+        if (sel.selectedIndex >= 0) {
+          rendered.textContent = sel.options[sel.selectedIndex].text;
+        }
+      });
+    })();
+    // 3. Resume upload: render the filename when a file lands in the input.
+    (function () {
+      var resume = document.getElementById('resume');
+      var out = document.getElementById('resume-filename');
+      resume.addEventListener('change', function () {
+        if (resume.files && resume.files.length > 0) {
+          out.textContent = 'Uploaded: ' + resume.files[0].name;
+        }
+      });
+    })();
+  </script>
 </body>
 </html>

@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import type { ReactNode } from 'react';
 import { siteCopy } from '../content/siteCopy';
 import { Popup } from '../extension/popup';
@@ -64,14 +64,19 @@ function InputRow({ label, placeholder, value, onChange }: { label: string; plac
 export default function App() {
   const [profile, setProfile] = useState<ProfileRecord>(createEmptyProfile());
   const [isSaved, setIsSaved] = useState(false);
+  // PROFILE BUG FIX: block saves until the stored profile has been hydrated, so a
+  // pre-load save can never persist the empty skeleton over the user's real data.
+  const profileLoadedRef = useRef(false);
 
   useEffect(() => {
     getProfile().then((p) => {
       if (p) setProfile(p);
+      profileLoadedRef.current = true;
     });
   }, []);
 
   const handleSave = async () => {
+    if (!profileLoadedRef.current) return;
     await saveProfile(profile);
     setIsSaved(true);
     setTimeout(() => setIsSaved(false), 3000);
@@ -102,7 +107,7 @@ export default function App() {
         <section className="hero panel">
           <span className="eyebrow">{siteCopy.hero.eyebrow}</span>
           <h1>{siteCopy.hero.title}</h1>
-          <p className="hero-copy">{siteCopy.hero.body}</p>
+          <p className="hero-copy">{siteCopy.hero.subtitle}</p>
 
           <div className="cta-row">
             <Button onClick={() => document.getElementById('onboarding-flow')?.scrollIntoView({ behavior: 'smooth' })}>Get Started</Button>
@@ -126,11 +131,11 @@ export default function App() {
             </div>
 
             <div className="form-grid">
-              <Field label="First Name" value={profile.fullName?.split(' ')[0] || 'Darshan'} confidence="99%" />
-              <Field label="Last Name" value={profile.fullName?.split(' ').slice(1).join(' ') || 'V Sunkanur'} confidence="99%" />
-              <Field label="Email Address" value={profile.email || 'darshansunkanur999@gmail.com'} confidence="99%" />
-              <Field label="LinkedIn URL" value={profile.linkedin || 'linkedin.com/in/Darshan-V-S'} confidence="99%" />
-              <Field label="Current Location" value={profile.currentLocation || 'Gangavathi, Karnataka, India'} confidence="78%" tone="warn" />
+              <Field label="First Name" value={profile.fullName?.split(' ')[0] || '—'} confidence="99%" />
+              <Field label="Last Name" value={profile.fullName?.split(' ').slice(1).join(' ') || '—'} confidence="99%" />
+              <Field label="Email Address" value={profile.email || '—'} confidence="99%" />
+              <Field label="LinkedIn URL" value={profile.linkedin || '—'} confidence="99%" />
+              <Field label="Current Location" value={profile.currentLocation || '—'} confidence="78%" tone="warn" />
               <Field label="Visa Sponsorship" value={profile.visaStatus || 'No'} confidence="72%" tone="warn" />
               <Field label="Why do you want to work here?" value="I’m excited about the opportunity to..." confidence="99%" spanFull />
             </div>

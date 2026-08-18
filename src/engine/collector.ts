@@ -1,5 +1,7 @@
-import type { FieldContext } from '../shared/types';
+import type { ExtractedQuestion } from '../shared/types';
 import type { ControlTarget, ControlKind } from './controls';
+import { extractQuestion } from './questionAssociationEngine';
+import { PipelineObserver } from './inspector';
 
 // IDs must survive repeated scans while a form is mounted. Index-based IDs made
 // preview/apply races likely whenever a framework inserted a field above another.
@@ -17,6 +19,7 @@ function getControlKind(element: Element): ControlKind {
     const type = element.type.toLowerCase();
     if (type === 'radio') return 'radio';
     if (type === 'checkbox') return 'checkbox';
+    if (type === 'file') return 'file';
     
     // Detect true combobox/autocomplete widgets
     const role = element.getAttribute('role');
@@ -46,295 +49,124 @@ function getControlKind(element: Element): ControlKind {
   return 'text';
 }
 
-function getLabelForField(field: HTMLElement): string | undefined {
-  if ('id' in field && field.id) {
-    const label = field.ownerDocument.querySelector(`label[for="${escapeAttributeValue(field.id)}"]`);
-    if (label?.textContent) return label.textContent.trim();
-  }
-  const parentLabel = field.closest('label');
-  if (parentLabel?.textContent) return parentLabel.textContent.trim();
-  
-  const prev = field.previousElementSibling;
-  if (prev && (prev.tagName.toLowerCase() === 'label' || prev.className.includes('label') || prev.className.includes('title'))) {
-    return prev.textContent?.trim();
-  }
-  // If it's a short text block, it's likely a label
-  if (prev && prev.textContent && prev.textContent.trim().length < 200 && !prev.matches('input, select, textarea, button')) {
-    return prev.textContent?.trim();
-  }
-  const prevPrev = prev?.previousElementSibling;
-  if (prevPrev && (prevPrev.tagName.toLowerCase() === 'label' || prevPrev.className.includes('label') || prevPrev.className.includes('title'))) {
-    return prevPrev.textContent?.trim();
-  }
-  
-  // Custom controls often contain their own label text
-  const role = field.getAttribute('role');
-  const isCustomCheckable = role === 'radio' || role === 'checkbox' || field.classList.contains('chip');
-  if (!(field instanceof HTMLInputElement) && !(field instanceof HTMLSelectElement) && !(field instanceof HTMLTextAreaElement) && !isCustomCheckable) {
-     if (field.textContent && field.textContent.trim().length > 0) {
-        return field.textContent.trim();
-     }
-  }
-
-  // Check parent's previous sibling (common in grid layouts)
-  const parentPrev = field.parentElement?.previousElementSibling;
-  if (parentPrev && (parentPrev.tagName.toLowerCase() === 'label' || parentPrev.className.includes('label') || parentPrev.className.includes('title'))) {
-    return parentPrev.textContent?.trim();
-  }
-  if (parentPrev && parentPrev.textContent && parentPrev.textContent.trim().length < 200 && !parentPrev.matches('input, select, textarea, button')) {
-    return parentPrev.textContent?.trim();
-  }
-
-  // Next, look in the closest common wrappers
-  const wrapper = field.closest('.b24-form-field, .form-group, .field-wrapper, .field-container, .input-group');
-  if (wrapper) {
-    const titleEl = wrapper.querySelector('.title, .label, label, [class*="title"], [class*="label"]');
-    if (titleEl && titleEl.textContent && !titleEl.contains(field)) {
-      return titleEl.textContent.trim();
-    }
-  }
-
-  // Heading-based detection (Google Forms, Typeform, and similar modern form builders)
-  // These use [role="heading"] or semantic heading elements inside question cards.
-  let ancestor = field.parentElement;
-  let headingDepth = 0;
-  while (ancestor && ancestor.tagName !== 'BODY' && headingDepth < 10) {
-    const heading = ancestor.querySelector('[role="heading"], h1, h2, h3, h4, .M7eMe, .ho225b');
-    if (heading && !heading.contains(field)) {
-      let text = heading.textContent?.replace(/\*/g, '').trim();
-      if (text && text.length > 1 && text.length < 250) {
-        return text;
-      }
-    }
-    ancestor = ancestor.parentElement;
-    headingDepth++;
-  }
-
-  return undefined;
-}
-
-function getOptionTexts(field: HTMLElement): string[] | undefined {
-  if (field instanceof HTMLSelectElement) {
-    return Array.from(field.options).map((option) => option.textContent?.trim() ?? '').filter(Boolean);
-  }
-
-  if (field instanceof HTMLInputElement && (field.type === 'radio' || field.type === 'checkbox')) {
-    const groupName = field.name;
-    const selector = groupName ? `input[name="${escapeAttributeValue(groupName)}"]` : `input[type="${field.type}"]`;
-    const group = Array.from(document.querySelectorAll(selector)) as HTMLInputElement[];
-    return group
-      .map((item) => {
-        const label = item.closest('label')?.textContent?.trim();
-        const siblingLabel = item.id ? document.querySelector(`label[for="${item.id}"]`)?.textContent?.trim() : undefined;
-        return label || siblingLabel || item.value || '';
-      })
-      .filter(Boolean);
-  }
-
-  // Support for custom radio/checkbox groups (e.g. .chip or role="radio")
-  const role = field.getAttribute('role');
-  const isCustom = role === 'radio' || role === 'checkbox' || field.classList.contains('chip');
-  if (isCustom) {
-     let container = field.parentElement;
-     while (container && container !== document.body) {
-        const type = field.classList.contains('chip') ? '.chip' : `[role="${role}"]`;
-        const group = Array.from(container.querySelectorAll(type));
-        if (group.length > 1) {
-           return group.map(item => item.textContent?.trim() ?? '').filter(Boolean);
-        }
-        container = container.parentElement;
-     }
-     return [field.textContent?.trim() ?? ''];
-  }
-
-  return undefined;
-}
-
-function getBestParentText(field: HTMLElement): string | undefined {
-  // If aria-labelledby is set, extractContext will resolve it directly — skip DOM crawl.
-  if (field.getAttribute('aria-labelledby')) return undefined;
-
-  const junkTexts = [
-    'this is a required question', 'required', 'your answer', 'your email address',
-    'choose', 'select', 'pick one', 'select one', 'select all that apply',
-    'please fill out this field', 'this field is required',
-  ];
-
-  let container: HTMLElement | null = field.parentElement;
-  let depth = 0;
-  
-  while (container && container.tagName !== 'BODY' && depth < 10) {
-    // Collect only direct children text nodes or short non-input children
-    for (const child of Array.from(container.children)) {
-      if (child.contains(field)) continue; // Skip the branch containing the input
-      if (child.matches('input, select, textarea, button, [role="radio"], [role="checkbox"], [role="combobox"]')) continue;
-      const childText = (child as HTMLElement).textContent?.replace(/\s+/g, ' ').trim();
-      // Only use it if it's a short label-like piece of text (< 120 chars) and not junk
-      if (childText && childText.length > 2 && childText.length < 120) {
-        const normalized = childText.toLowerCase().replace(/[^a-z0-9 ]/g, '').trim();
-        if (!junkTexts.includes(normalized)) {
-          return childText;
-        }
-      }
-    }
-    container = container.parentElement;
-    depth++;
-  }
-  return undefined;
-}
-
-function getGroupLabel(field: HTMLElement): string | undefined {
-  const isNative = field instanceof HTMLInputElement && (field.type === 'radio' || field.type === 'checkbox');
-  const role = field.getAttribute('role');
-  const isCustom = role === 'radio' || role === 'checkbox';
-  
-  // First: check aria-labelledby on the field itself
-  const fieldAriaLabelledBy = field.getAttribute('aria-labelledby');
-  if (fieldAriaLabelledBy) {
-    const ids = fieldAriaLabelledBy.split(/\s+/);
-    const texts = ids.map(id => document.getElementById(id)?.textContent?.trim()).filter(Boolean);
-    if (texts.length > 0) return texts.join(' ');
-  }
-
-  if (isNative || isCustom || field.classList.contains('chip')) {
-    const type = isNative ? (field as HTMLInputElement).type : role;
-    let container = field.parentElement;
-    while (container && container !== document.body) {
-      // Check if this container has aria-labelledby (Google Forms pattern)
-      const containerAriaLabelledBy = container.getAttribute('aria-labelledby');
-      if (containerAriaLabelledBy) {
-        const ids = containerAriaLabelledBy.split(/\s+/);
-        const texts = ids.map(id => document.getElementById(id)?.textContent?.trim()).filter(Boolean);
-        if (texts.length > 0) return texts.join(' ');
-      }
-      
-      const radios = container.querySelectorAll(`input[type="${type}"], [role="${type}"], .chip`);
-      if (radios.length > 1) {
-        // We found the group container!
-        // Look for a sibling before the group that is a SHORT label (not a big blob)
-        const prev = container.previousElementSibling;
-        if (prev && prev.textContent) {
-          const t = prev.textContent.trim();
-          if (t.length > 3 && t.length < 120) return t;
-        }
-        if (container.parentElement) {
-          const parentPrev = container.parentElement.previousElementSibling;
-          if (parentPrev && parentPrev.textContent) {
-            const t = parentPrev.textContent.trim();
-            if (t.length > 3 && t.length < 120) return t;
-          }
-        }
-        // Heading-based detection for Google Forms card questions
-        const heading = container.querySelector('[role="heading"], h1, h2, h3, h4, .M7eMe, .ho225b') || container.parentElement?.querySelector('[role="heading"], h1, h2, h3, h4, .M7eMe, .ho225b');
-        if (heading && !heading.contains(field)) {
-          const ht = heading.textContent?.replace(/\*/g, '').trim();
-          if (ht && ht.length > 1 && ht.length < 250) return ht;
-        }
-        
-        break;
-      }
-      container = container.parentElement;
-    }
-  }
-  return undefined;
-}
-
-function getSectionHeading(field: HTMLElement): string | undefined {
-  const container = field.closest('form, fieldset, section');
-  const heading = container?.querySelector('h1, h2, h3, h4, legend');
-  return heading?.textContent?.trim() ?? undefined;
-}
-
-function extractContext(field: HTMLElement): FieldContext {
-  const role = field instanceof HTMLInputElement ? (field.getAttribute('role') ?? undefined) : undefined;
-  const list = field instanceof HTMLInputElement ? (field.getAttribute('list') ?? undefined) : undefined;
-  const hasAutocomplete = role === 'combobox' || Boolean(list);
-  const isRadioGroup = (field instanceof HTMLInputElement && (field.type === 'radio' || field.type === 'checkbox')) || role === 'radio' || role === 'checkbox' || field.classList.contains('chip');
-  
-  let ariaLabel = field.getAttribute('aria-label') ?? undefined;
-  const ariaLabelledBy = field.getAttribute('aria-labelledby');
-  if (!ariaLabel && ariaLabelledBy) {
-    // aria-labelledby can have multiple IDs separated by spaces
-    const ids = ariaLabelledBy.split(/\s+/);
-    const labelTexts = ids.map(id => document.getElementById(id)?.textContent?.trim()).filter(Boolean);
-    if (labelTexts.length > 0) {
-      ariaLabel = labelTexts.join(' ');
-    }
-  }
-
-  return {
-    label: (isRadioGroup ? getGroupLabel(field) : getLabelForField(field)) || getGroupLabel(field) || getLabelForField(field) || ariaLabel,
-    placeholder: field.getAttribute('placeholder') ?? undefined,
-    ariaLabel: ariaLabel,
-    nearbyText: getGroupLabel(field) || getBestParentText(field),
-    sectionHeading: getSectionHeading(field),
-    nameAttr: (field as HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement).name || undefined,
-    idAttr: field.id || undefined,
-    fieldType: field.tagName.toLowerCase(),
-    options: field instanceof HTMLSelectElement || field instanceof HTMLInputElement || field.classList.contains('chip') || role === 'radio' || role === 'checkbox' ? getOptionTexts(field) : undefined,
-    hasAutocomplete,
-  };
-}
-
-function shouldSkipField(element: HTMLElement) {
+function shouldSkipField(element: HTMLElement, extractedQuestionText?: string) {
   // Phase 2 Closeout (Part 2): Never autofill a field the user has manually touched.
   if (element.dataset.uaEdited === 'true') return true;
+
+  if (element instanceof HTMLInputElement && element.type === 'hidden') return true;
+
+  const name = (element as HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement).name?.toLowerCase() || '';
+  const internalNames = ['pagehistory', 'fvv', 'fbzx', 'submissiontimestamp', 'partialresponse', 'continue', 'dlut'];
+  if (internalNames.includes(name)) return true;
 
   // Ignore phantom/hidden fields that the user can't actually see
   // Exception: Radio buttons and checkboxes are often visually hidden (opacity 0 or 0x0) and styled via their labels!
   const role = element.getAttribute('role');
-  const isCheckable = 
+  const isCheckable =
     (element instanceof HTMLInputElement && (element.type === 'radio' || element.type === 'checkbox')) ||
     role === 'radio' || role === 'checkbox' || element.classList.contains('chip');
 
-  const name = (element as any).name?.toLowerCase() || '';
   const id = element.id.toLowerCase();
   const nearby = element.parentElement?.textContent?.toLowerCase() || '';
-  
-  if (name.includes('gender') || id.includes('gender') || nearby.includes('gender')) {
-     const style = window.getComputedStyle(element);
-     const rect = element.getBoundingClientRect();
-     console.log(`[Universal Autofill] Gender field debug! tag: ${element.tagName}, type: ${(element as any).type}, isCheckable: ${isCheckable}, display: ${style.display}, opacity: ${style.opacity}, w/h: ${rect.width}x${rect.height}, HTML: ${element.outerHTML.slice(0, 100)}`);
+
+  const rect = element.getBoundingClientRect();
+  // Reject fields with zero renderable area (only if the element actually has dimensions —
+  // jsdom test elements have 0 offsetWidth/Height so we skip the getClientRects check there).
+  if (element.offsetHeight > 0 || element.offsetWidth > 0) {
+    if (element.getClientRects().length === 0) return true;
   }
-    
-  if (!isCheckable) {
+  // Reject fields completely off-screen (both checkable and non-checkable)
+  // Use a fallback viewport height for jsdom where innerHeight is 0
+  const viewportHeight = window.innerHeight || 600;
+  // if (rect.top < -5000 && rect.bottom < -5000) return true;
+  // if (rect.top > viewportHeight + 5000 && rect.bottom > viewportHeight + 5000) return true;
+
+  // Reject honeypot/trap patterns for checkables too (M9 fix):
+  // A checkbox/radio hidden via opacity/off-screen with a trap-like name is a honeypot.
+  if (isCheckable) {
     const style = window.getComputedStyle(element);
-    if (style.display === 'none' || style.visibility === 'hidden' || style.opacity === '0') return true;
-    const rect = element.getBoundingClientRect();
-    if (rect.width === 0 && rect.height === 0) return true;
+    if (style.opacity === '0') return true;
+    if (rect.left < -500 || rect.top < -500) return true;
+    // Skip fields with honeypot-like names
+    const trapNames = ['honeypot', 'bot', 'url', 'website', 'confirm'];
+    const nameLow = name.toLowerCase();
+    if (trapNames.some((t) => nameLow.includes(t))) return true;
+  } else {
+    const isFileInput = element instanceof HTMLInputElement && element.type === 'file';
+    if (!isFileInput) {
+      const style = window.getComputedStyle(element);
+      if (style.display === 'none' || style.visibility === 'hidden' || style.opacity === '0') return true;
+      // Also skip the size check in jsdom where getBoundingClientRect returns zeros
+      if (typeof window.getComputedStyle === 'function' && (rect.width === 0 || rect.height === 0)) return true;
+    }
   }
 
   if (element instanceof HTMLInputElement) {
     const type = element.type.toLowerCase();
-    if (['submit', 'button', 'reset', 'file', 'hidden', 'image', 'password', 'search'].includes(type)) return true;
+    // NOTE: type="file" is deliberately NOT skipped — it is the Resume Upload field on
+    // Greenhouse/Lever/etc. and must be DETECTED and surfaced (the fill planner marks it
+    // manual-upload-required because browsers forbid programmatically setting a file input).
+    if (['submit', 'button', 'reset', 'hidden', 'image', 'password', 'search'].includes(type)) return true;
   }
-
-  // Filter out common junk fields like cookie consent banners or search bars
-  const label = getLabelForField(element)?.toLowerCase() || '';
-  
-  if (name.includes('cookie') || id.includes('cookie') || label.includes('cookie')) return true;
-  // Removed overly aggressive search filtering because modern comboboxes often use "search" internally.
-  // Instead, rely on `type="search"` (handled above) or `role="search"` (handled below) for real search bars.
 
   // Filter out fields inside known junk containers
   const container = element.closest('#onetrust-consent-sdk, .cookie-banner, #cookie-banner, .search-container, form[role="search"]');
   if (container) return true;
 
+  // Filter out fields whose label/text suggests they are navigation/search/brand elements, not form fields
+  // PERF: this runs on the ALREADY-extracted question text (extraction happens once per element
+  // in collectTargets, before this check) — it must never trigger its own extractQuestion pass.
+  if (extractedQuestionText) {
+    const label = extractedQuestionText.toLowerCase();
+    const parentText = element.parentElement?.textContent?.toLowerCase() || '';
+    const junkPatterns = [
+      /search/i, /locate/i, /find/i, /explore/i,
+      /subscribe/i, /newsletter/i, /marketing/i,
+      /accept all/i, /accept cookies/i, /reject all/i,
+      /company.*introduction/i, /company.*profile/i,
+      /navigation/i, /menu/i, /toggle/i, /hamburger/i,
+      /close/i, /dismiss/i, /cancel/i, /back/i,
+    ];
+    for (const p of junkPatterns) {
+      if (p.test(label) && p.test(parentText)) return true;
+    }
+  }
+
   return false;
 }
 
-function fieldSignature(element: HTMLElement, _index?: number) {
-  const parts = [element.id, (element as any).name, element.getAttribute('placeholder'), element.getAttribute('aria-label')]
-    .filter(Boolean)
-    .join(':');
-  if (parts) return `field:${parts}`;
-
-  let generated = generatedFieldIds.get(element);
-  if (!generated) {
-    generated = `generated:${++generatedFieldSequence}`;
-    generatedFieldIds.set(element, generated);
+function fieldSignature(element: HTMLElement, questionText?: string) {
+  // Try strictly unique attributes first (id/name combo)
+  const id = element.id || '';
+  const name = (element as any).name || '';
+  const type = element instanceof HTMLInputElement ? element.type : element.tagName.toLowerCase();
+  
+  if (id && name) {
+    return `field:${id}:${name}`;
   }
-  return generated;
+
+  // Fallback: Structural path + Semantic question text
+  let path = '';
+  let curr: HTMLElement | null = element;
+  let depth = 0;
+  while (curr && depth < 3) {
+    const tagName = curr.tagName.toLowerCase();
+    const classList = Array.from(curr.classList).sort().join('.');
+    path = `${tagName}${classList ? '.' + classList : ''}>${path}`;
+    curr = curr.parentElement;
+    depth++;
+  }
+  
+  const normalizedQuestion = (questionText || element.getAttribute('aria-label') || element.getAttribute('placeholder') || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+  const rawStr = `${type}|${id}|${name}|${path}|${normalizedQuestion}`;
+  
+  let hash = 0;
+  for (let i = 0; i < rawStr.length; i++) {
+    hash = ((hash << 5) - hash) + rawStr.charCodeAt(i);
+    hash = hash & hash;
+  }
+  
+  return `field_ext_${Math.abs(hash).toString(36)}`;
 }
 
 function getDeepElements(root: Document | DocumentFragment | Element, selector: string): Element[] {
@@ -348,7 +180,7 @@ function getDeepElements(root: Document | DocumentFragment | Element, selector: 
   return elements;
 }
 
-export function collectTargets(root: Document | Element = document): Array<{ fieldId: string; context: FieldContext; control: ControlTarget }> {
+export function collectTargets(root: Document | Element = document): Array<{ fieldId: string; context: ExtractedQuestion; control: ControlTarget }> {
   const elements = getDeepElements(root, 'input, textarea, select, [role="checkbox"], [role="radio"], [role="combobox"], .chip');
   
   const radioFields = elements.filter(el => 
@@ -357,25 +189,51 @@ export function collectTargets(root: Document | Element = document): Array<{ fie
     el.getAttribute('role') === 'checkbox' ||
     el.classList.contains('chip')
   );
-  console.log(`[Universal Autofill] Found ${radioFields.length} checkable elements in initial DOM query:`, radioFields);
 
   const seenGroups = new Set<string | HTMLElement>();
   const fields = elements
     .filter((element): element is HTMLElement =>
       element instanceof HTMLElement
     )
-    .filter((element) => !shouldSkipField(element))
-    .map((element) => ({
-      fieldId: fieldSignature(element),
-      context: extractContext(element as any),
-      control: {
-        element,
-        kind: getControlKind(element),
-        label: getLabelForField(element),
-        options: element instanceof HTMLSelectElement || element instanceof HTMLInputElement || element.classList.contains('chip') || element.getAttribute('role') === 'radio' || element.getAttribute('role') === 'checkbox' ? getOptionTexts(element) : undefined,
-        hasAutocomplete: element instanceof HTMLInputElement && (element.getAttribute('role') === 'combobox' || Boolean(element.getAttribute('list'))),
-      },
-    }))
+    // PERF: extract the question EXACTLY ONCE per element and feed the already-extracted
+    // text into shouldSkipField (junk-label filter). Previously the expensive extraction
+    // ran inside shouldSkipField AND again in the map step below — doubling the DOM walk
+    // work of every scan.
+    //
+    // NOTE on order: extractQuestion is called WITHOUT a fieldId so it performs no trace
+    // recording; the result is then recorded once into this field's own trace right after
+    // beginTrace() — exactly the sequence the Pipeline Inspector has always seen (trace
+    // extraction data: resolvedFrom / questionText / timeMs). Inspector output is unchanged.
+    .map((element) => {
+      const t0 = performance.now();
+      const context = extractQuestion(element as any);
+      const extractTime = performance.now() - t0;
+      return { element, context, extractTime };
+    })
+    .filter(({ element, context }) => !shouldSkipField(element, context.questionText))
+    .map(({ element, context, extractTime }) => {
+      const fieldId = fieldSignature(element, context.questionText);
+      PipelineObserver.beginTrace(fieldId, {
+        selector: element.tagName.toLowerCase() + (element.id ? '#' + element.id : ''),
+        xpath: 'N/A', // Omitted for perf unless requested
+        elementType: getControlKind(element),
+        visibility: 'visible'
+      });
+      // Re-attach the one-time extraction result to THIS field's freshly opened trace,
+      // mirroring the old extraction timing bookkeeping (contributes to totalTimeMs).
+      PipelineObserver.recordExtraction(context.source || 'none', context.questionText, extractTime);
+      return {
+        fieldId,
+        context,
+        control: {
+          element,
+          kind: getControlKind(element),
+          label: context.questionText,
+          options: context.options,
+          hasAutocomplete: element instanceof HTMLInputElement && (element.getAttribute('role') === 'combobox' || Boolean(element.getAttribute('list'))),
+        },
+      };
+    })
     .filter(field => {
       if (field.control.kind === 'radio') {
         const el = field.control.element;
@@ -422,7 +280,7 @@ export function collectTargets(root: Document | Element = document): Array<{ fie
       // Cross-origin iframe: record it so fill.ts can mark it as skipped
       fields.push({
         fieldId: `iframe-cross-origin-${iframeFieldIndex++}`,
-        context: { label: 'Inaccessible Iframe', fieldType: 'iframe' },
+        context: { questionText: 'Inaccessible Iframe', fieldType: 'iframe', confidence: 1, source: 'test', distance: 0 } as any,
         control: { element: iframe as any, kind: 'iframe' as any, outcome: 'inaccessible', diagnosticReason: 'cross-origin-iframe' } as any,
       });
       continue;
@@ -435,57 +293,37 @@ export function collectTargets(root: Document | Element = document): Array<{ fie
       if (shouldSkipField(el)) continue;
 
       // Re-run extraction helpers scoped to the iframe's document
-      const iframeFieldId = fieldSignature(el, iframeFieldIndex++);
-
-      // Get label scoped to iframe document
-      const iframeLabelEl = el.id ? iDoc.querySelector(`label[for="${el.id}"]`) : null;
-      const iframeLabel = iframeLabelEl?.textContent?.trim()
-        ?? el.closest('label')?.textContent?.trim()
-        ?? undefined;
-
-      // Get options scoped to iframe
-      let iframeOptions: string[] | undefined;
-      if (el instanceof HTMLSelectElement) {
-        iframeOptions = Array.from(el.options).map(o => o.textContent?.trim() ?? '').filter(Boolean);
-      }
-
-      const iframeContainer = el.closest('div, li, section, fieldset, form');
-      const iframeNearby = iframeContainer?.textContent?.trim().slice(0, 260);
-      const iframeSectionEl = el.closest('form, fieldset, section');
-      const iframeSectionHeading = iframeSectionEl?.querySelector('h1,h2,h3,h4,legend')?.textContent?.trim();
-
+      const iframeFieldId = fieldSignature(el);
+      PipelineObserver.beginTrace(`iframe:${iframeFieldId}`, {
+        selector: el.tagName.toLowerCase() + (el.id ? '#' + el.id : ''),
+        xpath: 'N/A',
+        elementType: getControlKind(el as HTMLElement),
+        visibility: 'visible'
+      });
+      const context = extractQuestion(el as any, `iframe:${iframeFieldId}`);
       fields.push({
         fieldId: `iframe:${iframeFieldId}`,
-        context: {
-          label: iframeLabel,
-          placeholder: el.getAttribute('placeholder') ?? undefined,
-          ariaLabel: el.getAttribute('aria-label') ?? undefined,
-          nearbyText: iframeNearby,
-          sectionHeading: iframeSectionHeading,
-          fieldType: el.tagName.toLowerCase(),
-          options: iframeOptions,
-        },
+        context,
         control: {
-          element: el,
-          kind: getControlKind(el),
-          label: iframeLabel,
-          options: iframeOptions,
+          element: el as HTMLElement,
+          kind: getControlKind(el as HTMLElement),
+          label: context.questionText,
+          options: context.options,
           hasAutocomplete: el instanceof HTMLInputElement && (el.getAttribute('role') === 'combobox' || Boolean(el.getAttribute('list'))),
-        },
+        }
       });
     }
   }
 
-  console.log('[Universal Autofill] Final collected targets:', fields);
   return fields;
 }
 
-export function getFieldSignatureFromElement(element: HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement, index: number) {
-  return fieldSignature(element, index);
+export function getFieldSignatureFromElement(element: HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement) {
+  return fieldSignature(element);
 }
 
-export function getFieldContextFromElement(element: HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement) {
-  return extractContext(element);
+export function getExtractedQuestionFromElement(element: HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement) {
+  return extractQuestion(element);
 }
 
 export function isSkippableField(element: HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement) {
@@ -493,11 +331,11 @@ export function isSkippableField(element: HTMLInputElement | HTMLTextAreaElement
 }
 
 export function getOptionTextsForField(element: HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement) {
-  return element instanceof HTMLSelectElement || element instanceof HTMLInputElement ? getOptionTexts(element as HTMLSelectElement | HTMLInputElement) : undefined;
+  return extractQuestion(element).options;
 }
 
 export function getFieldLabelFromElement(element: HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement) {
-  return getLabelForField(element);
+  return extractQuestion(element).questionText;
 }
 
 export function getControlKindFromElement(element: HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement) {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { FieldContext, ProfileRecord } from '../shared/types';
+import type { ExtractedQuestion, ProfileRecord } from '../shared/types';
 import { predictField, getConfidenceBand } from './scoring';
 
 const profile = {
@@ -22,18 +22,18 @@ const profile = {
 
 describe('scoring', () => {
   it('predicts email field', () => {
-    const prediction = predictField({ label: 'Email Address', fieldType: 'input' }, profile as never);
+    const prediction = predictField({ questionText: 'Email Address', fieldType: 'input' , confidence: 1, source: 'test', distance: 0 }, profile as never);
     expect(prediction?.canonicalField).toBe('contact.email');
     expect(prediction?.confidence).toBeGreaterThan(0.75);
   });
 
   it('predicts phone field', () => {
-    const prediction = predictField({ label: 'Mobile Number', fieldType: 'input' }, profile as never);
+    const prediction = predictField({ questionText: 'Mobile Number', fieldType: 'input' , confidence: 1, source: 'test', distance: 0 }, profile as never);
     expect(prediction?.canonicalField).toBe('contact.phone');
   });
 
   it('predicts custom answer field', () => {
-    const prediction = predictField({ label: 'Why do you want to work here?', fieldType: 'textarea' }, profile as never);
+    const prediction = predictField({ questionText: 'Why do you want to work here?', fieldType: 'textarea' , confidence: 1, source: 'test', distance: 0 }, profile as never);
     expect(prediction?.canonicalField).toBe('custom.freeText');
   });
 
@@ -41,13 +41,13 @@ describe('scoring', () => {
     it('should correctly score Name, College, and Branch', () => {
       const mockProfile = { fullName: 'John Doe', college: 'MIT', degree: 'B.Sc' } as ProfileRecord;
       const fields = [
-        { label: undefined, nearbyText: 'Name *', idAttr: 'name', nameAttr: 'name', fieldType: 'text' },
-        { label: undefined, nearbyText: 'College *', idAttr: 'college', nameAttr: 'college', fieldType: 'text' },
-        { label: undefined, nearbyText: 'Branch *', idAttr: 'branch', nameAttr: 'branch', fieldType: 'text' },
+        { questionText: 'Name', idAttr: 'name', nameAttr: 'name', fieldType: 'text', confidence: 1, source: 'test', distance: 0 },
+        { questionText: 'College', idAttr: 'college', nameAttr: 'college', fieldType: 'text', confidence: 1, source: 'test', distance: 0 },
+        { questionText: 'Branch', idAttr: 'branch', nameAttr: 'branch', fieldType: 'text', confidence: 1, source: 'test', distance: 0 },
       ];
       for (const f of fields) {
         const p = predictField(f, profile);
-        console.log(f.nearbyText, p?.canonicalField, p?.confidence, p ? getConfidenceBand(p.confidence, p.canonicalField) : 'null');
+
       }
     });
   });

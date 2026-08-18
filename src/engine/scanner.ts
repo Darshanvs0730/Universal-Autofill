@@ -1,5 +1,5 @@
 import { collectTargets } from './collector';
-import type { FieldContext } from '../shared/types';
+import type { ExtractedQuestion } from '../shared/types';
 import type { ControlTarget } from './controls';
 
 export function waitForMutationQuietWindow(timeoutMs: number, hardCapMs: number): Promise<void> {
@@ -19,11 +19,15 @@ export function waitForMutationQuietWindow(timeoutMs: number, hardCapMs: number)
       clearTimeout(timer);
       clearTimeout(hardCapTimer);
       observer.disconnect();
-      console.log(`[Universal Autofill] waitForMutationQuietWindow resolved after ${Date.now() - waitStart}ms`);
+
       resolve();
     };
 
-    observer.observe(document.body, { subtree: true, childList: true, attributes: true });
+    // Watch structural changes only (childList/subtree). We intentionally do NOT observe
+    // attributes: animation/spinner/aria-live/class toggles fire constant attribute mutations
+    // that reset the quiet-window timer, so the scan could never go quiet and always ran to the
+    // hard cap. New form fields arrive as childList mutations, which we still catch.
+    observer.observe(document.body, { subtree: true, childList: true });
 
     timer = setTimeout(() => {
       finish();
@@ -61,7 +65,7 @@ function findScrollTargets(root: Document | Element): Element[] {
   return targets;
 }
 
-export async function performFullPageScan(): Promise<Array<{ fieldId: string; context: FieldContext; control: ControlTarget }>> {
+export async function performFullPageScan(): Promise<Array<{ fieldId: string; context: ExtractedQuestion; control: ControlTarget }>> {
   const HARD_CAP_TOTAL_MS = 15000;
   const startTime = Date.now();
 
@@ -79,16 +83,16 @@ export async function performFullPageScan(): Promise<Array<{ fieldId: string; co
   }
 
   const processedElements = new WeakSet<HTMLElement>();
-  const allDetectedFields: Array<{ fieldId: string; context: FieldContext; control: ControlTarget }> = [];
+  const allDetectedFields: Array<{ fieldId: string; context: ExtractedQuestion; control: ControlTarget }> = [];
 
   // Step C - Initial settle wait
-  console.log(`[Universal Autofill] Step C: Initial settle wait. scrollTargets length: ${scrollTargets.length}`);
+
   await waitForMutationQuietWindow(200, 3000);
 
   // Step D - Progressive scroll pass
   for (const target of scrollTargets) {
     const isWindow = target === window;
-    console.log(`[Universal Autofill] Step D: Processing target ${isWindow ? 'window' : (target as Element).tagName + '#' + (target as Element).id}`);
+
     
     let currentPosition = 0;
     
@@ -122,9 +126,9 @@ export async function performFullPageScan(): Promise<Array<{ fieldId: string; co
       }
 
       const afterPos = target === window ? window.scrollY : (target as Element).scrollTop;
-      console.log(`[Universal Autofill] Iteration ${iterations}: scrolled target to ${currentPosition}. Actual position is now ${afterPos} (was ${beforePos}). scrollHeight: ${scrollHeight}`);
 
-      await waitForMutationQuietWindow(200, 3000);
+
+      await waitForMutationQuietWindow(200, 500);
 
       const scopedRoot = target === window ? document : (target as Element);
       const targetsFound = collectTargets(scopedRoot);

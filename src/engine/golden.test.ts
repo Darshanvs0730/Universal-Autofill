@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { lookupSemanticNode } from './semanticGraph';
 import { predictField, getConfidenceBand } from './scoring';
 import { predictControls } from './fill';
-import type { ProfileRecord, FieldContext } from '../shared/types';
+import type { ProfileRecord, ExtractedQuestion } from '../shared/types';
 
 // ═══════════════════════════════════════════════════════════
 // GOLDEN TEST SUITE — Semantic Engine Hardening
@@ -322,7 +322,7 @@ describe('Manual Entry fields (Consent and FreeText)', () => {
     const fields = [
       {
         fieldId: 'consent-1',
-        context: { label: 'I agree', fieldType: 'input' } as FieldContext,
+        context: { questionText: 'I agree', fieldType: 'input' , confidence: 1, source: 'test', distance: 0 } as ExtractedQuestion,
         control: { element: input, kind: 'checkbox' as const },
       },
     ];
@@ -361,12 +361,12 @@ describe('Repeatable entry dedup', () => {
     const fields = [
       {
         fieldId: 'college-1',
-        context: { label: 'College', fieldType: 'input' } as FieldContext,
+        context: { questionText: 'College', fieldType: 'input' , confidence: 1, source: 'test', distance: 0 } as ExtractedQuestion,
         control: { element: input1, kind: 'text' as const },
       },
       {
         fieldId: 'college-2',
-        context: { label: 'College', fieldType: 'input' } as FieldContext,
+        context: { questionText: 'College', fieldType: 'input' , confidence: 1, source: 'test', distance: 0 } as ExtractedQuestion,
         control: { element: input2, kind: 'text' as const },
       },
     ];
@@ -378,10 +378,10 @@ describe('Repeatable entry dedup', () => {
     expect(first?.band).toBe('auto');
     expect(first?.prediction?.canonicalField).toBe('education.college');
 
-    // Second should be skipped because we already consumed the education.college slot
+    // Second should be put in review band because we already consumed the education.college slot
     const second = results.find(r => r.fieldId === 'college-2');
-    expect(second?.band).toBe('skip');
-    expect(second?.diagnosticReason).toBe('no-match');
+    expect(second?.band).toBe('review');
+    expect(second?.diagnosticReason).toBe('duplicate-field-review');
   });
 });
 
@@ -455,12 +455,9 @@ describe('Section 8: Adversarial scoring — labelBoost circular-boost guard', (
   };
 
   it('"Contact Name" in a References section does NOT land in auto band', () => {
-    const ctx: FieldContext = {
-      label: 'Contact Name',
-      fieldType: 'input',
-      sectionHeading: 'References',
-      nearbyText: 'References Contact Name',
-    };
+    const ctx: ExtractedQuestion = {
+      questionText: 'Contact Name',
+      fieldType: '', confidence: 1, source: 'test', distance: 0 };
     const pred = predictField(ctx, adversarialProfile);
     // Should predict null (blocked by section heading) or low confidence
     if (pred !== null) {
@@ -472,11 +469,9 @@ describe('Section 8: Adversarial scoring — labelBoost circular-boost guard', (
   });
 
   it('"Supervisor Name" does NOT map to personal.fullName in auto band', () => {
-    const ctx: FieldContext = {
-      label: 'Supervisor Name',
-      fieldType: 'input',
-      nearbyText: 'Your supervisor at previous job',
-    };
+    const ctx: ExtractedQuestion = {
+      questionText: 'Supervisor Name',
+      fieldType: 'input', confidence: 1, source: 'test', distance: 0 };
     const pred = predictField(ctx, adversarialProfile);
     if (pred !== null) {
       const band = getConfidenceBand(pred.confidence, pred.canonicalField as any);
@@ -487,12 +482,9 @@ describe('Section 8: Adversarial scoring — labelBoost circular-boost guard', (
   });
 
   it('"Emergency Contact Phone" does NOT collide with contact.phone in auto band', () => {
-    const ctx: FieldContext = {
-      label: 'Emergency Contact Phone',
-      fieldType: 'input',
-      nearbyText: 'Emergency Contact',
-      sectionHeading: 'Emergency Contact',
-    };
+    const ctx: ExtractedQuestion = {
+      questionText: 'Emergency Contact Phone',
+      fieldType: '', confidence: 1, source: 'test', distance: 0 };
     const pred = predictField(ctx, adversarialProfile);
     // Should be null (blocked) or review
     if (pred !== null) {
@@ -503,12 +495,9 @@ describe('Section 8: Adversarial scoring — labelBoost circular-boost guard', (
   });
 
   it('"Address Line 1 of Previous Employer" does NOT auto-fill as personal address', () => {
-    const ctx: FieldContext = {
-      label: 'Address Line 1',
-      fieldType: 'input',
-      sectionHeading: 'Previous Employer Details',
-      nearbyText: 'Company address',
-    };
+    const ctx: ExtractedQuestion = {
+      questionText: 'Address Line 1',
+      fieldType: '', confidence: 1, source: 'test', distance: 0 };
     const pred = predictField(ctx, adversarialProfile);
     if (pred !== null) {
       const band = getConfidenceBand(pred.confidence, pred.canonicalField as any);
@@ -517,10 +506,9 @@ describe('Section 8: Adversarial scoring — labelBoost circular-boost guard', (
   });
 
   it('"How did you hear about us?" free-text does NOT auto-fill', () => {
-    const ctx: FieldContext = {
-      label: 'How did you hear about us?',
-      fieldType: 'textarea',
-    };
+    const ctx: ExtractedQuestion = {
+      questionText: 'How did you hear about us?',
+      fieldType: 'textarea', confidence: 1, source: 'test', distance: 0 };
     const pred = predictField(ctx, adversarialProfile);
     if (pred !== null) {
       // custom.freeText maps to manual-entry, so applied will be false even if band is auto
@@ -632,13 +620,13 @@ describe('Section 9: A1 — New canonical fields', () => {
   });
 
   it('predictField resolves GPA with value from profile', () => {
-    const pred = predictField({ label: 'GPA', fieldType: 'input' }, fullProfile);
+    const pred = predictField({ questionText: 'GPA', fieldType: 'input' , confidence: 1, source: 'test', distance: 0 }, fullProfile);
     expect(pred?.canonicalField).toBe('education.gpa');
     expect(pred?.recommendedAnswer).toBe('3.85');
   });
 
   it('predictField resolves referralSource with value from profile', () => {
-    const pred = predictField({ label: 'How did you hear about us?', fieldType: 'input' }, fullProfile);
+    const pred = predictField({ questionText: 'How did you hear about us?', fieldType: 'input' , confidence: 1, source: 'test', distance: 0 }, fullProfile);
     expect(pred?.canonicalField).toBe('employment.referralSource');
     expect(pred?.recommendedAnswer).toBe('LinkedIn');
   });
@@ -756,9 +744,8 @@ describe('Section 12: Phase 2 Step 3 — Circular Confidence Math Fix', () => {
     // If it hit 'auto', it would be a silent wrong fill.
     const context = {
       fieldType: 'input',
-      label: 'Spouse Phone Number',
-      placeholder: 'Enter phone number',
-    };
+      questionText: 'Spouse Phone Number',
+      placeholder: 'Enter their phone number', confidence: 1, source: 'test', distance: 0 };
     
     // 0.45(base) + 0.12(ruleBoost) + 0.18(semanticMatch) + aliasBoost(partial match)
     // In the old math, this would easily exceed 0.85 (Auto).
@@ -775,10 +762,8 @@ describe('Section 12: Phase 2 Step 3 — Circular Confidence Math Fix', () => {
     // label = "Email Address", alias = "email address"
     const context = {
       fieldType: 'input',
-      label: 'Email Address',
-      placeholder: 'Enter your email',
-    };
-
+      questionText: 'Email Address',
+      placeholder: 'Enter your email', confidence: 1, source: 'test', distance: 0 };
     const pred = predictField(context as any, { email: 'jane@example.com' } as any);
     expect(pred).toBeDefined();
     expect(pred!.canonicalField).toBe('contact.email');

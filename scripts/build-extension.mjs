@@ -21,3 +21,15 @@ const svg = (size) => `
 await writeFile(resolve(iconsDir, 'icon16.svg'), svg(16));
 await writeFile(resolve(iconsDir, 'icon48.svg'), svg(48));
 await writeFile(resolve(iconsDir, 'icon128.svg'), svg(128));
+
+
+// Fix HTML output to remove crossorigin and ensure relative paths
+const htmlFiles = ['dist/extension.html', 'dist/options.html', 'dist/index.html'];
+for (const file of htmlFiles) {
+  try {
+    let html = await fs.promises.readFile(file, 'utf8');
+    html = html.replace(/ crossorigin/g, '');
+    await fs.promises.writeFile(file, html);
+    console.log('Fixed HTML paths in', file);
+  } catch (e) {}
+}

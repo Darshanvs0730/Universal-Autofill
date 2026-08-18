@@ -1,0 +1,252 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Universal Autofill — Join the Waitlist</title>
+  <meta name="description" content="Stop wasting hours on job application forms. Join the waitlist for early access." />
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    :root {
+      --bg: #0a0f1a;
+      --surface: rgba(255,255,255,0.04);
+      --border: rgba(255,255,255,0.08);
+      --accent: #00d4aa;
+      --accent-hover: #00f0c0;
+      --text: #f1f5f9;
+      --muted: #94a3b8;
+      --dim: #475569;
+      --font: 'Inter', ui-sans-serif, system-ui, -apple-system, sans-serif;
+    }
+    body {
+      font-family: var(--font);
+      background: var(--bg);
+      color: var(--text);
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+    }
+    .nav { padding: 20px 24px; border-bottom: 1px solid var(--border); }
+    .nav-inner { max-width: 900px; margin: 0 auto; display: flex; align-items: center; justify-content: space-between; }
+    .nav-brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 16px; color: var(--text); text-decoration: none; }
+    .nav-brand svg { color: var(--accent); }
+    .nav-link { font-size: 13px; color: var(--muted); text-decoration: none; }
+    .nav-link:hover { color: var(--text); }
+    .main { flex: 1; display: flex; align-items: center; justify-content: center; padding: 60px 24px; }
+    .card { max-width: 520px; width: 100%; text-align: center; }
+    .badge {
+      display: inline-block;
+      background: rgba(0,212,170,0.1);
+      border: 1px solid rgba(0,212,170,0.25);
+      color: var(--accent);
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      padding: 5px 14px;
+      border-radius: 999px;
+      margin-bottom: 24px;
+    }
+    h1 {
+      font-size: clamp(32px, 5vw, 48px);
+      font-weight: 900;
+      letter-spacing: -0.04em;
+      line-height: 1.05;
+      margin-bottom: 16px;
+    }
+    .subtitle {
+      font-size: 17px;
+      color: var(--muted);
+      line-height: 1.6;
+      margin-bottom: 36px;
+      max-width: 440px;
+      margin-left: auto;
+      margin-right: auto;
+    }
+    .spots {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      margin-bottom: 28px;
+      font-size: 13px;
+      color: var(--muted);
+    }
+    .spots-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: #fbbf24;
+      animation: pulse-dot 1.5s infinite;
+    }
+    @keyframes pulse-dot { 0%,100%{opacity:1} 50%{opacity:0.4} }
+    .spots-count { color: var(--accent); font-weight: 700; }
+    .form { display: flex; gap: 10px; margin-bottom: 12px; }
+    .input {
+      flex: 1;
+      padding: 14px 18px;
+      border-radius: 12px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--text);
+      font-size: 14px;
+      outline: none;
+      transition: border-color 0.15s;
+    }
+    .input:focus { border-color: var(--accent); }
+    .input::placeholder { color: var(--dim); }
+    .btn {
+      padding: 14px 24px;
+      border-radius: 12px;
+      border: none;
+      font-weight: 700;
+      font-size: 14px;
+      cursor: pointer;
+      transition: all 0.15s;
+    }
+    .btn-primary { background: var(--accent); color: #0a0f1a; }
+    .btn-primary:hover { background: var(--accent-hover); transform: translateY(-1px); box-shadow: 0 8px 24px rgba(0,212,170,0.25); }
+    .btn-primary:disabled { background: var(--dim); cursor: not-allowed; transform: none; box-shadow: none; }
+    .btn-secondary { background: var(--surface); color: var(--text); border: 1px solid var(--border); }
+    .btn-secondary:hover { background: rgba(255,255,255,0.08); }
+    .note { font-size: 12px; color: var(--dim); }
+    .success { display: none; flex-direction: column; align-items: center; gap: 16px; }
+    .success.show { display: flex; }
+    .success-icon {
+      width: 64px; height: 64px;
+      background: rgba(0,212,170,0.15);
+      border-radius: 50%;
+      display: flex; align-items: center; justify-content: center;
+      font-size: 28px; color: var(--accent);
+    }
+    .success h2 { font-size: 24px; font-weight: 800; margin: 0; }
+    .success p { font-size: 14px; color: var(--muted); margin: 0; line-height: 1.6; }
+    .benefits { margin-top: 48px; display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; }
+    .benefit {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 20px 16px;
+      text-align: center;
+    }
+    .benefit-icon { font-size: 24px; margin-bottom: 10px; }
+    .benefit h3 { font-size: 13px; font-weight: 700; margin: 0 0 4px; }
+    .benefit p { font-size: 12px; color: var(--muted); margin: 0; line-height: 1.5; }
+    .footer { padding: 24px; text-align: center; font-size: 12px; color: var(--dim); border-top: 1px solid var(--border); }
+    .footer a { color: var(--muted); text-decoration: none; }
+    .footer a:hover { color: var(--text); }
+    @media (max-width: 600px) {
+      .form { flex-direction: column; }
+      .benefits { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+  <nav class="nav">
+    <div class="nav-inner">
+      <a href="/" class="nav-brand">
+        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M12 2L2 7l10 5 10-5-10-5z"/>
+          <path d="M2 17l10 5 10-5"/>
+          <path d="M2 12l10 5 10-5"/>
+        </svg>
+        Universal Autofill
+      </a>
+      <a href="/" class="nav-link">← Back to website</a>
+    </div>
+  </nav>
+
+  <main class="main">
+    <div class="card">
+      <div id="waitlist-form-area">
+        <span class="badge">Early Access</span>
+        <h1>Stop wasting hours on job forms</h1>
+        <p class="subtitle">
+          One profile. One click. Accurate autofill across KFintech, Greenhouse, Workday, Google Forms — and any custom portal. Your data stays on your device.
+        </p>
+
+        <div class="spots">
+          <span class="spots-dot"></span>
+          <span><span class="spots-count" id="spots-count">73</span> of 100 spots filled</span>
+        </div>
+
+        <form class="form" id="waitlist-form">
+          <input type="email" class="input" id="email-input" placeholder="Enter your email address" required autocomplete="email" />
+          <button type="submit" class="btn btn-primary" id="submit-btn">Join Waitlist</button>
+        </form>
+
+        <p class="note">No spam. Unsubscribe anytime. First 100 get lifetime Pro at half price.</p>
+      </div>
+
+      <div class="success" id="success-area">
+        <div class="success-icon">✓</div>
+        <h2>You are on the list!</h2>
+        <p>
+          We will reach out soon with your early access link.<br />
+          <strong style="color: var(--accent);">First 100 users get lifetime Pro at half price.</strong>
+        </p>
+        <a href="/" class="btn btn-secondary" style="margin-top:8px;">Back to website</a>
+      </div>
+
+      <div class="benefits">
+        <div class="benefit">
+          <div class="benefit-icon">🔒</div>
+          <h3>Local-first</h3>
+          <p>Your data never leaves your device</p>
+        </div>
+        <div class="benefit">
+          <div class="benefit-icon">🎯</div>
+          <h3>95%+ accuracy</h3>
+          <p>Confidence-gated, review-before-fill</p>
+        </div>
+        <div class="benefit">
+          <div class="benefit-icon">⚡</div>
+          <h3>Works everywhere</h3>
+          <p>Any standard web form, any portal</p>
+        </div>
+      </div>
+    </div>
+  </main>
+
+  <footer class="footer">
+    <p>© 2026 Universal Autofill · <a href="/">Website</a> · <a href="#">Privacy</a> · <a href="#">Terms</a></p>
+  </footer>
+
+  <script>
+    const form = document.getElementById('waitlist-form');
+    const formArea = document.getElementById('waitlist-form-area');
+    const successArea = document.getElementById('success-area');
+    const spotsCount = document.getElementById('spots-count');
+    const emailInput = document.getElementById('email-input');
+    const submitBtn = document.getElementById('submit-btn');
+
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const email = emailInput.value.trim();
+      if (!email || !email.includes('@')) return;
+
+      submitBtn.disabled = true;
+      submitBtn.textContent = 'Joining...';
+
+      // TODO: Replace with real API call to your backend
+      // await fetch('/api/waitlist', { method: 'POST', body: JSON.stringify({ email }) });
+      await new Promise(r => setTimeout(r, 800));
+
+      formArea.style.display = 'none';
+      successArea.classList.add('show');
+
+      const current = parseInt(spotsCount.textContent) || 73;
+      spotsCount.textContent = Math.min(current + 1, 100);
+    });
+
+    // Animate spots count on load
+    let displayed = 0;
+    const target = 73;
+    const interval = setInterval(() => {
+      displayed++;
+      spotsCount.textContent = displayed;
+      if (displayed >= target) clearInterval(interval);
+    }, 30);
+  </script>
+</body>
+</html>

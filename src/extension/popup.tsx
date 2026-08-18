@@ -1,6 +1,8 @@
 import { useState, useEffect } from 'react';
 import type { ReactNode } from 'react';
 import { sendRuntime } from './bridge';
+import { PipelineReportViewer } from './pipelineReportViewer';
+import type { PipelineTrace } from '../shared/inspectorTypes';
 import type { PlannedFill } from '../shared/types';
 
 /* ── SVG Icons ───────────── */
@@ -96,6 +98,45 @@ const AnimatedBrandText = () => {
   );
 };
 
+/* ── Field label presentation ─────────────────────────────
+ * PRODUCTION RULE: the popup must NEVER invent generic placeholder names
+ * ("Free Text", "Answer", "Custom"). Every row shows either its clean
+ * classified name (deterministic fields) or the ORIGINAL extracted question
+ * (free-form / behavioral / skill / technical questions and anything the
+ * engine could only bucket generically). */
+const GENERIC_TITLE_PATTERNS: Array<(canonical: string) => boolean> = [
+  (c) => c === 'custom.freeText' || c === 'custom.answer',
+  (c) => c.startsWith('behavioral.'),
+  (c) => c.startsWith('technical.'),
+  (c) => c.startsWith('skill.'),
+];
+
+function canonicalPrettyName(canonical: string): string {
+  const part = canonical.split('.')[1] ?? canonical;
+  return part.replace(/([A-Z])/g, ' $1').replace(/^./, (str) => str.toUpperCase());
+}
+
+export function displayFillTitle(fill: PlannedFill): string {
+  const canonical = fill.prediction?.canonicalField;
+  const raw = (fill.label ?? '').trim();
+  // predictControls falls back to the raw canonicalField string when extraction
+  // produced nothing useful ("Your answer", "Required", ...) — that is not a label
+  // we may show the user (it renders as "custom.freeText" → "Free Text" style junk).
+  const original = raw && /^\w+\.\w+$/.test(raw) ? '' : raw;
+  const looksGeneric = !canonical || GENERIC_TITLE_PATTERNS.some((test) => test(canonical));
+
+  if (looksGeneric) {
+    // Show the real extracted question. If extraction somehow produced nothing,
+    // say so explicitly rather than inventing a name.
+    if (original.length > 1) return original;
+    const fallbackQuestion = (fill.prediction?.originalQuestion ?? '').trim();
+    if (fallbackQuestion.length > 1 && !/^\w+\.\w+$/.test(fallbackQuestion)) return fallbackQuestion;
+    return 'Unidentified question';
+  }
+
+  return canonicalPrettyName(canonical);
+}
+
 export function Popup() {
   const [error, setError] = useState<string | null>(null);
   const [hasProfile, setHasProfile] = useState<boolean>(false);
@@ -104,10 +145,12 @@ export function Popup() {
   const [state, setState] = useState<State>('idle');
   const [plannedFills, setPlannedFills] = useState<PlannedFill[]>([]);
   const [canUndo, setCanUndo] = useState(false);
-  const [filledCount, setFilledCount] = useState(0);
-  const [fillOutcomes, setFillOutcomes] = useState<Record<string, string>>({});
+  const filledCount = plannedFills.filter(f => f.status === 'VERIFIED_SUCCESS').length;
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [fillState, setFillState] = useState<'idle' | 'loading' | 'success'>('idle');
+  const [developerMode, setDeveloperMode] = useState(false);
+  const [showInspector, setShowInspector] = useState(false);
+  const [traces, setTraces] = useState<PipelineTrace[]>([]);
 
   useEffect(() => {
     if (typeof chrome === 'undefined' || !chrome.runtime || !chrome.runtime.sendMessage) {
@@ -115,12 +158,35 @@ export function Popup() {
       return;
     }
 
+    const port = chrome.runtime.connect({ name: 'ua-popup' });
     const messageListener = (msg: any) => {
       if (msg.type === 'SCAN_TIMEOUT_WARNING') {
         setError('Scan took longer than expected on this page — some fields further down may be missing. You can rescan to check.');
       }
+      if (msg.type === 'FIELD_STATE_CHANGE' && msg.fill) {
+        setPlannedFills((prev) => {
+          const idx = prev.findIndex((f) => f.fieldId === msg.fill.fieldId);
+          if (idx !== -1) {
+            const next = [...prev];
+            next[idx] = { ...next[idx], ...msg.fill };
+            return next;
+          }
+          return prev;
+        });
+      }
     };
+    port.onMessage.addListener(messageListener);
+    // Also listen to broadcast messages in case they are sent without port
     chrome.runtime.onMessage.addListener(messageListener);
+    
+    chrome.storage.local.get('developerMode', (res) => { setDeveloperMode(!!res.developerMode); });
+    chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
+      if (tabs[0]?.id) {
+        chrome.tabs.sendMessage(tabs[0].id, { type: 'GET_INSPECTOR_TRACES' }, (res) => {
+          if (res?.ok && res.data?.traces) setTraces(res.data.traces);
+        });
+      }
+    });
     
     sendRuntime({ type: 'GET_PROFILE' }).then((res) => {
       const profile = res.data as { fullName?: string; email?: string; phone?: string } | undefined;
@@ -133,6 +199,7 @@ export function Popup() {
 
     return () => {
       chrome.runtime.onMessage.removeListener(messageListener);
+      port.disconnect();
     };
   }, []);
 
@@ -166,18 +233,26 @@ export function Popup() {
       const res = await sendRuntime({ type: 'APPLY_CONFIRMED_FILLS', fills: applyPayload } as any);
       if (!res.ok) throw new Error(res.error || 'Failed to apply fills.');
       
-      const data = res.data as { results: Array<{ fieldId: string, outcome: string }> };
-      const newOutcomes = { ...fillOutcomes };
-      let newlyFilled = 0;
-      for (const item of data.results || []) {
-        newOutcomes[item.fieldId] = item.outcome;
-        if (item.outcome === 'verified' || item.outcome === 'applied_unverified') newlyFilled++;
-      }
+      const data = res.data as { results: Array<{ fieldId: string, outcome: string, diagnosticReason?: string }> };
       
-      setFillOutcomes(newOutcomes);
+      if (data && Array.isArray(data.results)) {
+        setPlannedFills((prev) => {
+          return prev.map((f) => {
+            const result = data.results.find((r) => r.fieldId === f.fieldId);
+            if (result) {
+              return { 
+                ...f, 
+                status: result.outcome as any,
+                ...(result.diagnosticReason ? { diagnosticReason: result.diagnosticReason } : {})
+              };
+            }
+            return f;
+          });
+        });
+      }
+
       setFillState('success');
       setCanUndo(true);
-      setFilledCount(filledCount + newlyFilled);
       
       // Keep success state on the button for 1 second before transitioning screen
       await new Promise(r => setTimeout(r, 1000));
@@ -201,7 +276,7 @@ export function Popup() {
       if (!res.ok) throw new Error(res.error || 'Failed to undo.');
       setCanUndo(false);
       
-      setFillOutcomes({});
+      setPlannedFills((prev) => prev.map(f => ({ ...f, status: 'READY' })));
       setState('preview');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Error occurred.');
@@ -217,8 +292,7 @@ export function Popup() {
   const visibleFills = plannedFills.filter(f => f.band !== 'skip');
   const totalFields = visibleFills.length;
   const filledFills = visibleFills.filter((fill) => {
-    const outcome = fillOutcomes[fill.fieldId];
-    return outcome === 'verified' || outcome === 'applied_unverified';
+    return fill.status === 'VERIFIED_SUCCESS';
   });
   let progressPercent = totalFields === 0 ? 0 : Math.round((filledFills.length / totalFields) * 100);
   if (state === 'scanning') progressPercent = 0;
@@ -303,7 +377,7 @@ export function Popup() {
               <div className={reviewFills.length ? 'jr-summary-review' : ''}><strong>{reviewFills.length}</strong><span>need review</span></div>
             </div>
 
-            {plannedFills.some(f => f.outcome === 'inaccessible') && (
+            {plannedFills.some(f => f.status === 'FAILED' && f.diagnosticReason === 'INACCESSIBLE') && (
               <div style={{ color: 'var(--warn)', fontSize: '11px', padding: '8px 0', fontWeight: 500, textAlign: 'center' }}>
                 Part of this form is in an inaccessible frame and cannot be autofilled.
               </div>
@@ -311,10 +385,10 @@ export function Popup() {
 
             <div className="jr-field-list" style={{ gap: 0, paddingRight: 0 }}>
               {visibleFills.map((fill, i) => {
-                const outcome = fillOutcomes[fill.fieldId];
-                const isFilled = outcome === 'verified' || outcome === 'applied_unverified';
-                const isFailed = outcome === 'verification_failed' || outcome === 'unsupported' || outcome === 'inaccessible';
-                const canAccept = !outcome && fill.band === 'review';
+                const outcome = fill.status;
+                const isFilled = outcome === 'VERIFIED_SUCCESS';
+                const isFailed = outcome === 'FAILED';
+                const canAccept = (!outcome || outcome === 'DETECTED' || outcome === 'PLANNING' || outcome === 'READY') && fill.band === 'review';
                 const isExpanded = expandedId === fill.fieldId;
                 
                 return (
@@ -330,14 +404,16 @@ export function Popup() {
                         </span>
                       ) : (
                         <span className="ai-task-ring">
-                          <svg width="24" height="24"><circle cx="12" cy="12" r="11" fill="none" stroke={canAccept ? "var(--review)" : isFailed ? "var(--danger)" : "var(--border-strong)"} strokeWidth="2"></circle></svg>
+                          {outcome === 'ATTEMPTING' || outcome === 'VERIFYING' ? (
+                             <svg width="24" height="24" style={{ animation: 'spin 1s linear infinite' }}><circle cx="12" cy="12" r="11" fill="none" stroke="var(--brand)" strokeWidth="2" strokeDasharray="16" strokeDashoffset="0"></circle></svg>
+                          ) : (
+                             <svg width="24" height="24"><circle cx="12" cy="12" r="11" fill="none" stroke={canAccept ? "var(--review)" : isFailed ? "var(--danger)" : "var(--border-strong)"} strokeWidth="2"></circle></svg>
+                          )}
                         </span>
                       )}
                       
-                      <span className="ai-task-title" style={{ color: canAccept ? 'var(--review)' : isFailed ? 'var(--danger)' : 'var(--text)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                        {fill.prediction?.canonicalField 
-                          ? fill.prediction.canonicalField.split('.')[1].replace(/([A-Z])/g, ' $1').replace(/^./, str => str.toUpperCase()) 
-                          : fill.label}
+                      <span className="ai-task-title" style={{ color: canAccept ? 'var(--review)' : isFailed ? 'var(--danger)' : 'var(--text)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }} title={displayFillTitle(fill)}>
+                        {displayFillTitle(fill)}
                       </span>
                       
                       <span className="ai-task-meta" style={{ 
@@ -381,6 +457,12 @@ export function Popup() {
                                 {fill.prediction?.confidence ? `${Math.round(fill.prediction.confidence * 100)}%` : 'Manual'}
                               </span>
                             </div>
+                            {isFailed && (
+                              <div className="ai-task-line">
+                                <span className="label">Failure Reason</span>
+                                <span className="value" style={{ color: 'var(--danger)' }}>{fill.diagnosticReason} {fill.subreason ? `(${fill.subreason})` : ''}</span>
+                              </div>
+                            )}
                           </div>
                         </div>
                       </div>

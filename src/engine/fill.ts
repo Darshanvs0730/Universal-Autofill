@@ -1,9 +1,13 @@
-import type { AmbiguityEntry, AutofillSession, AutofillFieldResult, FieldContext, ProfileRecord } from '../shared/types';
-import { analyzeField, planControlFill } from './index';
-import type { ControlTarget } from './controls';
-import { NativeTextAdapter, NativeSelectAdapter, NativeCheckableAdapter, AriaCheckableAdapter, AriaComboboxAdapter } from './adapters';
+import type { AmbiguityEntry, AutofillSession, AutofillFieldResult, ExtractedQuestion, ProfileRecord } from '../shared/types';
+import { analyzeField, inferBand, planControlFill, resolveControlValue, type ControlTarget } from './index';
+import { resolveChoice } from './optionResolver';
+import { PipelineObserver } from './inspector';
+import { NativeTextAdapter, NativeSelectAdapter, NativeCheckableAdapter, AriaCheckableAdapter, AriaComboboxAdapter, ResumeUploadAdapter } from './adapters';
+import { dispatchTypingSequence } from './adapters/nativeText';
+import { stripLeadingDialCode, stripPhoneFormatting } from './phone';
 
 const ADAPTERS = [
+  ResumeUploadAdapter,
   NativeTextAdapter,
   NativeSelectAdapter,
   NativeCheckableAdapter,
@@ -16,22 +20,137 @@ function getAdapter(control: ControlTarget) {
 }
 
 function createSessionId(): string {
-  return `session_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+  return `session_${Date.now()}_${crypto.randomUUID()}`;
 }
 
-function setNativeValue(element: HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement, value: string) {
-  const setter = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(element), 'value')?.set;
-  setter?.call(element, value);
-  element.dispatchEvent(new Event('input', { bubbles: true }));
-  element.dispatchEvent(new Event('change', { bubbles: true }));
+export function setNativeValue(element: HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement, value: string): boolean {
+  try {
+    const setter = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(element), 'value')?.set;
+    if (setter) {
+      setter.call(element, value);
+    } else {
+      element.value = value;
+    }
+    // For text inputs and textareas, dispatch a realistic key/beforeinput/input/keyup/change
+    // sequence so masking libraries (phone/date) format correctly. <select> only cares about
+    // change/input, so we keep the simple path there.
+    if (element instanceof HTMLSelectElement) {
+      element.dispatchEvent(new Event('input', { bubbles: true }));
+      element.dispatchEvent(new Event('change', { bubbles: true }));
+    } else {
+      dispatchTypingSequence(element, element.value);
+    }
+    return true;
+  } catch (err) {
+    console.warn('[Universal Autofill] Failed to set native value', err);
+    return false;
+  }
 }
 
 function normalize(value: string) {
   return value.trim().toLowerCase().replace(/[^a-z0-9]+/g, ' ');
 }
 
+/**
+ * Canonicals for which a form legitimately asks the SAME category more than once —
+ * each occurrence is its own distinct question and must NOT be demoted to the
+ * "duplicate-field-review" band. Classic examples: two different behavioral STAR
+ * questions that both classify as behavioral.*, several skill.* questions, or
+ * repeated yes/no screening preferences. Structured single-slot fields (names,
+ * education/employment history entries, location, salary) remain protected by
+ * the duplicate-review rule.
+ */
+export function isRepeatableCanonical(canonicalField: string): boolean {
+  if (canonicalField.startsWith('consent.')) return true;
+  if (canonicalField.startsWith('personal.')) return true;
+  if (canonicalField.startsWith('behavioral.')) return true;
+  if (canonicalField.startsWith('skill.')) return true;
+  if (canonicalField.startsWith('technical.')) return true;
+  if (canonicalField === 'custom.answer' || canonicalField === 'custom.freeText') return true;
+  if (canonicalField === 'preferences.flexibility' || canonicalField === 'preferences.relocation' || canonicalField === 'preferences.officeAttendance') return true;
+  if (canonicalField === 'workAuthorization.eligible' || canonicalField === 'visaStatus.required') return true;
+  return false;
+}
+
+/**
+ * Detect a dedicated country/dial-code control that is immediately associated with a phone
+ * input — e.g. a `<select>`/`<input>` sibling (or a sibling within the same field wrapper)
+ * whose value/options look like a "+NN" dial code. This is intentionally narrow: it does NOT
+ * scan wide ancestor text, so unrelated "+1" copy elsewhere on the page cannot trigger it.
+ */
+export function hasAssociatedDialCodeControl(phoneEl: HTMLElement): boolean {
+  const dialCodeRe = /(^|\D)\+\d{1,4}(\D|$)/;
+
+  const looksLikeDialCode = (el: Element): boolean => {
+    if (el === phoneEl) return false;
+    // Native select
+    if (el instanceof HTMLSelectElement) {
+      // A dial-code <select> has options like "+1", "+91", "IN +91", etc.
+      return Array.from(el.options).some((opt) => dialCodeRe.test(opt.textContent ?? '') || dialCodeRe.test(opt.value ?? ''));
+    }
+    // Dedicated input
+    if (el instanceof HTMLInputElement) {
+      // A dedicated dial-code input is a short field pre-filled with "+NN".
+      return dialCodeRe.test(el.value ?? '');
+    }
+    // intl-tel-input library and similar custom widgets
+    if (el.matches('.iti__flag-container, .iti__country-container, .selected-dial-code, [class*="dial-code"]') || el.querySelector('.iti__flag-container, .iti__country-container, .selected-dial-code, [class*="dial-code"]')) {
+      return true;
+    }
+    return false;
+  };
+
+  // 1. Immediate siblings of the phone field.
+  const siblings = [phoneEl.previousElementSibling, phoneEl.nextElementSibling];
+  for (const sib of siblings) {
+    if (sib && looksLikeDialCode(sib)) return true;
+    // A sibling wrapper that itself contains a dial-code control (common in phone widgets).
+    if (sib) {
+      const nested = sib.querySelector('select, input, .iti__flag-container, .iti__country-container, [class*="dial-code"]');
+      if (nested && looksLikeDialCode(nested)) return true;
+    }
+  }
+
+  // 2. Widget relationship detection (input[type=tel] -> container -> siblings/children)
+  if (phoneEl instanceof HTMLInputElement && phoneEl.type === 'tel') {
+    let container = phoneEl.parentElement;
+    let depth = 0;
+    while (container && container.tagName !== 'BODY' && depth < 3) {
+      const controls = Array.from(container.querySelectorAll('select, input, div, span, button')).filter((c) => c !== phoneEl);
+      if (controls.some(looksLikeDialCode)) return true;
+      container = container.parentElement;
+      depth++;
+    }
+  }
+
+  // 3. CSS class based fallback
+  const phoneWrapper = phoneEl.closest('.phone, .phone-field, .phone-input, .tel, .telephone, .intl-tel-input, .b24-form-field-phone, .iti');
+  if (phoneWrapper) {
+    const controls = Array.from(phoneWrapper.querySelectorAll('select, input, .iti__flag-container, .iti__country-container, [class*="dial-code"]')).filter((c) => c !== phoneEl);
+    if (controls.some(looksLikeDialCode) || controls.some(c => c.matches('.iti__flag-container, .iti__country-container, [class*="dial-code"]'))) return true;
+  }
+
+  return false;
+}
+
 function escapeAttributeValue(value: string): string {
   return value.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+}
+
+/**
+ * Read the currently displayed value of a combobox for Undo. Custom comboboxes render the
+ * chosen option as a "chip"/single-value element rather than storing it in el.value, so we
+ * prefer that displayed text. Falls back to the raw input value when no chip is present.
+ */
+export function getComboboxDisplayValue(el: HTMLElement): string {
+  const container = el.closest('.select__control, .select-control, [class*="control"], [class*="combobox"]') ?? el.parentElement ?? el;
+  const chip = container.querySelector(
+    '[class*="singleValue"], [class*="single-value"], [class*="multiValue"], [class*="multi-value"], .chip, [class*="chip"], [class*="tag"]'
+  );
+  const chipText = chip?.textContent?.trim();
+  if (chipText) return chipText;
+  if (el instanceof HTMLInputElement) return el.value;
+  return el.textContent?.trim() ?? '';
 }
 
 
@@ -97,7 +216,7 @@ function verifyAndRecover(control: ControlTarget, desired: boolean) {
   const verify = (remainingAttempts: number) => {
     const state = currentChoiceState(element);
     if (state === desired) {
-      element.dataset.uaFillStatus = 'verified';
+      element.dataset.uaFillStatus = 'validated';
       return;
     }
     if (remainingAttempts > 0) {
@@ -122,7 +241,7 @@ function scheduleFrame(callback: () => void) {
 function setChoice(control: ControlTarget, desired: boolean): boolean {
   const element = control.element;
   if (currentChoiceState(element) === desired) {
-    element.dataset.uaFillStatus = 'verified';
+    element.dataset.uaFillStatus = 'validated';
     return true;
   }
 
@@ -147,10 +266,11 @@ function selectMatchingOption(options: string[], value: string) {
     for (const option of options) {
       const numbers = option.match(/\d+/g)?.map(Number);
       if (numbers && numbers.length >= 2) {
-        if (targetNum >= numbers[0] && targetNum <= numbers[1]) return option;
+        // Sort bounds to handle both "5 to 10" and "10 to 5" gracefully
+        const sorted = [...numbers].sort((a, b) => a - b);
+        if (targetNum >= sorted[0] && targetNum <= sorted[sorted.length - 1]) return option;
       } else if (numbers && numbers.length === 1) {
-        if (option.includes('<') && targetNum < numbers[0]) return option;
-        if (option.includes('>') && targetNum > numbers[0]) return option;
+        if (option.match(/\b<\s*\d+/) && targetNum < numbers[0]) return option;
         if (option.includes('+') && targetNum >= numbers[0]) return option;
       }
     }
@@ -250,7 +370,7 @@ function fillCombobox(element: HTMLInputElement, value: string): boolean {
     trigger.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
     trigger.dispatchEvent(new PointerEvent('pointerup', { bubbles: true }));
 
-    setNativeValue(element, value);
+    if (!setNativeValue(element, value)) return false;
     
     setTimeout(() => {
       const targetValue = value.trim().toLowerCase();
@@ -290,8 +410,7 @@ function applyControlValue(control: ControlTarget, value: string | boolean | nul
 
   if (control.kind === 'text' || control.kind === 'textarea') {
     if (typeof value !== 'string') return false;
-    setNativeValue(control.element as HTMLInputElement | HTMLTextAreaElement, value);
-    return true;
+    return setNativeValue(control.element as HTMLInputElement | HTMLTextAreaElement, value);
   }
 
   if (control.kind === 'combobox') {
@@ -312,7 +431,7 @@ function applyControlValue(control: ControlTarget, value: string | boolean | nul
     if (!matchedOption) return false;
     
     // Use setNativeValue to bypass React/Vue's setter interception
-    setNativeValue(select, matchedOption.value);
+    if (!setNativeValue(select, matchedOption.value)) return false;
     
     // Some frameworks also listen to the click on the option itself
     matchedOption.selected = true;
@@ -397,34 +516,23 @@ function applyControlValue(control: ControlTarget, value: string | boolean | nul
       const normText = normalize(text || '');
       const normVal = normalize(value);
       
-      console.log(`[UA Debug] Evaluating Radio Candidate:`, {
-        html: candidate.outerHTML,
-        textExtracted: text,
-        normText,
-        normVal
-      });
-
       if (normText === normVal) {
-        console.log(`[UA Debug] EXACT MATCH FOUND for ${normVal}`);
         return true;
       }
       const words = normText.split(/\s+/);
       if (words.includes(normVal)) {
-        if (normVal === 'no' && words.includes('yes')) {
-          console.log(`[UA Debug] REJECTED: Contains competing 'yes'`);
-          return false;
-        }
-        if (normVal === 'yes' && words.includes('no')) {
-          console.log(`[UA Debug] REJECTED: Contains competing 'no'`);
-          return false;
-        }
-        console.log(`[UA Debug] WORD MATCH FOUND for ${normVal}`);
+        if (normVal === 'no' && words.includes('yes')) return false;
+        if (normVal === 'yes' && words.includes('no')) return false;
         return true;
       }
       return false;
     });
 
     if (!target) {
+      return false;
+    }
+
+    if (!(target instanceof HTMLElement)) {
       return false;
     }
 
@@ -444,15 +552,18 @@ export function buildAutofillSession(url: string, results: AutofillFieldResult[]
 }
 
 export function predictControls(
-  fields: Array<{ fieldId: string; context: FieldContext; control: ControlTarget }>,
+  fields: Array<{ fieldId: string; context: ExtractedQuestion; control: ControlTarget }>,
   profile: ProfileRecord,
   persistedConsumedFields?: Map<string, number>,
 ): import('../shared/types').PlannedFill[] {
   const plannedFills: import('../shared/types').PlannedFill[] = [];
-  const plannedFields = fields.map((field) => ({
-    field,
-    planned: planControlFill(field.context, profile, field.control),
-  }));
+  const plannedFields = fields.map((field) => {
+    PipelineObserver.setActiveTrace(field.fieldId);
+    return {
+      field,
+      planned: planControlFill(field.context, profile, field.control),
+    };
+  });
 
   const hasCountryCodeField = plannedFields.some((f) => f.planned.prediction?.canonicalField === 'contact.phoneCountryCode');
   const consumedFields = persistedConsumedFields ?? new Map<string, number>();
@@ -462,14 +573,14 @@ export function predictControls(
       const reason = (planned as any).diagnosticReason || 'no-match';
       plannedFills.push({
         fieldId: field.fieldId,
-        label: field.context.label || field.context.placeholder || field.fieldId,
+        label: field.context.questionText || field.fieldId,
         prediction: null,
         value: '',
         band: 'skip',
         isUserEdited: field.control.element instanceof HTMLElement ? field.control.element.dataset.uaEdited === 'true' : false,
-        outcome: 'skipped',
+        status: 'SKIPPED',
         diagnosticReason: reason,
-      });
+      } as any);
       continue;
     }
 
@@ -488,59 +599,55 @@ export function predictControls(
       else if (canonicalField === 'education.graduationYear') planned.value = entry.graduationYear ?? '';
       else if (canonicalField === 'education.gpa') planned.value = entry.gpa ?? '';
       else if (canonicalField === 'education.percentage') planned.value = entry.percentage ?? entry.gpa ?? '';
-    } else if (instanceIndex > 0 && !canonicalField.startsWith('consent.') && !canonicalField.startsWith('personal.')) {
+    } else if (instanceIndex > 0 && !isRepeatableCanonical(canonicalField)) {
       plannedFills.push({
         fieldId: field.fieldId,
-        label: field.context.label || field.context.placeholder || canonicalField,
+        label: field.context.questionText || canonicalField,
         prediction: planned.prediction,
         value: planned.value,
         band: 'review',
         isUserEdited: field.control.element instanceof HTMLElement ? field.control.element.dataset.uaEdited === 'true' : false,
-        outcome: 'planned',
+        status: 'READY',
         diagnosticReason: 'duplicate-field-review',
-      });
+      } as any);
+      continue;
+    }
+
+    // ── Resume Upload (file input) ─────────────────────────────────────────────
+    // Browsers forbid setting a file input programmatically, so we must never claim
+    // we filled it. Surface it explicitly in the review band with a clear reason so
+    // the user uploads the resume themselves — detection is real, completion is not.
+    if (canonicalField === 'contact.resume' && field.control.kind === 'file') {
+      plannedFills.push({
+        fieldId: field.fieldId,
+        label: field.context.questionText || 'Resume Upload',
+        prediction: planned.prediction,
+        value: '',
+        band: 'review',
+        isUserEdited: field.control.element instanceof HTMLElement ? field.control.element.dataset.uaEdited === 'true' : false,
+        status: 'READY',
+        diagnosticReason: 'manual-upload-required',
+      } as any);
       continue;
     }
 
     if (canonicalField === 'contact.phone' && typeof planned.value === 'string') {
-      const match = profile.phone?.match(/^(\+\d{1,4})/);
-      const countryCode = match ? match[1] : '';
-      
-      let shouldStrip = hasCountryCodeField;
-      
-      if (!shouldStrip && countryCode && field.control.element instanceof HTMLElement) {
-        const el = field.control.element as HTMLInputElement;
-        
-        // If max length is explicitly constrained, they don't want the full country code
-        const maxLenAttr = el.getAttribute('maxlength');
-        if (maxLenAttr && parseInt(maxLenAttr, 10) > 0 && parseInt(maxLenAttr, 10) <= 12) {
-          shouldStrip = true;
-        } else if (el.maxLength > 0 && el.maxLength <= 12 && el.maxLength !== 524288) {
-          shouldStrip = true;
-        }
-        
-        // Look for a plus sign followed by 1 to 4 digits in a wider DOM context.
-        // We walk up 3 levels to ensure we capture sibling custom dropdowns (which are often wrapped in their own divs).
-        if (!shouldStrip) {
-          let contextNode: HTMLElement = el;
-          for (let i = 0; i < 3 && contextNode.parentElement; i++) {
-            contextNode = contextNode.parentElement;
-          }
-          const wideContext = contextNode.textContent || '';
-          if (/\+\d{1,4}/.test(wideContext)) {
-            shouldStrip = true;
-          }
-        }
-      }
+      // Only strip a leading country/dial code when there is a clear, adjacent country-code
+      // affordance — a dedicated dial-code field predicted on this form, OR a dedicated
+      // dial-code select/input immediately associated with THIS phone field. We do NOT do a
+      // broad ancestor text scan (which produced false positives) and we never hardcode dial
+      // codes. stripLeadingDialCode preserves the digits when no code is present.
+      const el = field.control.element instanceof HTMLElement ? (field.control.element as HTMLInputElement) : null;
+      const hasAdjacentDialCode = el ? hasAssociatedDialCodeControl(el) : false;
 
-      if (shouldStrip && countryCode && planned.value.startsWith(countryCode)) {
-        planned.value = planned.value.substring(countryCode.length);
+      if (hasCountryCodeField || hasAdjacentDialCode) {
+        planned.value = stripLeadingDialCode(planned.value);
       }
     }
 
     // Always strip spaces, hyphens, and parentheses from phone numbers for broader compatibility
     if (canonicalField === 'contact.phone' && typeof planned.value === 'string') {
-      planned.value = planned.value.replace(/[\s()-]+/g, '');
+      planned.value = stripPhoneFormatting(planned.value);
     }
 
     if (canonicalField === 'experience.previousEmployee') {
@@ -556,18 +663,186 @@ export function predictControls(
       planned.band = 'auto';
     }
 
+    // Auto-fill yes/no screening questions with sensible defaults
+    const screeningFields = ['preferences.flexibility', 'preferences.relocation', 'preferences.officeAttendance'];
+    if (screeningFields.includes(canonicalField) && planned.value === 'Yes') {
+      planned.band = 'auto';
+    }
+
+    // Combobox & Select Answer Type Protection & Semantic Validation
+    let plannedValueStr = planned.value != null ? String(planned.value) : (planned.prediction?.recommendedAnswer ?? '');
+    if (plannedValueStr && typeof planned.value !== 'boolean' && (field.control.kind === 'combobox' || field.control.kind === 'select')) {
+      planned.value = plannedValueStr;
+      const el = field.control.element;
+      let matchedOption = false;
+      let optionsFound = false;
+      let domOptions: string[] = [];
+
+      // Extract available DOM options before execution
+      if (el instanceof HTMLElement) {
+        if (field.control.kind === 'select') {
+          domOptions = Array.from((el as HTMLSelectElement).options).map(o => o.textContent?.trim() || '').filter(Boolean);
+        } else {
+          const root = el.getRootNode() as Document | ShadowRoot;
+          const qFn = 'getElementById' in root ? root : el.ownerDocument;
+          const listboxId = el.getAttribute('aria-controls') || el.getAttribute('list');
+          let optionsEl: HTMLElement | null = null;
+          if (listboxId) optionsEl = qFn.getElementById(listboxId);
+          if (!optionsEl) optionsEl = el.closest('div, form')?.querySelector('[role="listbox"], datalist') as HTMLElement;
+          
+          if (optionsEl) {
+            domOptions = Array.from(optionsEl.querySelectorAll('[role="option"], option')).map(o => o.textContent?.trim() || '').filter(Boolean);
+          }
+        }
+        
+        if (domOptions.length > 0) {
+          optionsFound = true;
+          const normalize = (val: string) => val.replace(/[\u{1F1E6}-\u{1F1FF}]+/gu, '').replace(/\(\+\d{1,4}\)/g, '').replace(/-\s*\+\d{1,4}/g, '').replace(/\+\d{1,4}/g, '').trim().toLowerCase().replace(/[^a-z0-9]+/g, ' ');
+          
+          // ── Yes/No Dropdown Protection ──
+          const qText = (field.context.questionText || '').toLowerCase();
+          const asksAboutExperience = 
+            qText.includes('experience') || 
+            qText.includes('familiar') || 
+            qText.includes('proficient') || 
+            qText.includes('proficiency') ||
+            qText.includes('knowledge') ||
+            qText.includes('worked with') ||
+            qText.includes('used');
+          
+          const isFamiliarityIntent = asksAboutExperience || canonicalField.includes('technical') || canonicalField.includes('experience');
+          const hasYesOption = domOptions.some(opt => normalize(opt) === 'yes');
+          const hasNoOption = domOptions.some(opt => normalize(opt) === 'no');
+          const isBooleanDropdown = hasYesOption && hasNoOption && domOptions.length <= 5;
+          
+          if (isBooleanDropdown && isFamiliarityIntent && planned.value.length > 10) {
+            // Safe conversion: canonical intent is familiarity/experience and options are Yes/No
+            planned.value = domOptions.find(opt => normalize(opt) === 'yes') || 'Yes';
+          }
+          
+          const target = normalize(planned.value);
+          let matchOptStr = domOptions.find(opt => {
+            const norm = normalize(opt);
+            return norm === target || (norm.length >= 2 && (norm.startsWith(target) || target.startsWith(norm))) || (norm.length >= 3 && (norm.includes(target) || target.includes(norm)));
+          });
+
+          // ── Range-Aware Matching for Experience ──
+          if (!matchOptStr && canonicalField === 'experience.years') {
+            const num = parseInt(planned.value, 10);
+            if (!isNaN(num)) {
+              matchOptStr = domOptions.find(opt => {
+                const norm = normalize(opt);
+                const bounds = norm.match(/\d+/g);
+                if (bounds && bounds.length === 2) {
+                  return num >= parseInt(bounds[0], 10) && num <= parseInt(bounds[1], 10);
+                } else if (bounds && bounds.length === 1) {
+                  if (norm.includes('+') || norm.includes('more') || norm.includes('over') || norm.includes('greater')) return num >= parseInt(bounds[0], 10);
+                  if (norm.includes('<') || norm.includes('less') || norm.includes('under') || norm.includes('fewer')) return num <= parseInt(bounds[0], 10);
+                }
+                return false;
+              });
+            }
+          }
+          
+          // ── Advanced Semantic Fallback ──
+          if (!matchOptStr) {
+             const resolved = resolveChoice(domOptions, profile, [planned.value], canonicalField);
+             if (resolved) matchOptStr = resolved.value;
+          }
+
+          if (matchOptStr) {
+            matchedOption = true;
+            // ── Universal Rule ──
+            // The final value MUST originate from available DOM options. Never inject profile text directly.
+            planned.value = matchOptStr;
+          }
+        }
+      }
+
+      // ── Notice Period Strict Constraint ──
+      if (canonicalField === 'preferences.noticePeriod') {
+        if (!optionsFound || !matchedOption) {
+          plannedFills.push({
+            fieldId: field.fieldId,
+            label: field.context.questionText || canonicalField,
+            prediction: planned.prediction,
+            value: planned.value,
+            band: 'review',
+            isUserEdited: field.control.element instanceof HTMLElement ? field.control.element.dataset.uaEdited === 'true' : false,
+            status: 'READY',
+            diagnosticReason: 'NOTICE_PERIOD_OPTION_NOT_AVAILABLE',
+          } as any);
+          continue;
+        }
+      }
+
+      // ── General Dropdown Safety ──
+      if (optionsFound && !matchedOption) {
+        plannedFills.push({
+          fieldId: field.fieldId,
+          label: field.context.questionText || canonicalField,
+          prediction: planned.prediction,
+          value: planned.value,
+          band: 'review',
+          isUserEdited: field.control.element instanceof HTMLElement ? field.control.element.dataset.uaEdited === 'true' : false,
+          status: 'READY',
+          diagnosticReason: 'OPTION_VALUE_MISMATCH',
+        } as any);
+        continue;
+      } else if (!optionsFound && planned.value.length > 50) {
+        // Fallback length check if options are lazy-rendered and unavailable
+        plannedFills.push({
+          fieldId: field.fieldId,
+          label: field.context.questionText || canonicalField,
+          prediction: planned.prediction,
+          value: planned.value,
+          band: 'review',
+          isUserEdited: field.control.element instanceof HTMLElement ? field.control.element.dataset.uaEdited === 'true' : false,
+          status: 'READY',
+          diagnosticReason: 'combobox-value-too-long',
+        } as any);
+        continue;
+      }
+    }
+
     const isManualEntry = (canonicalField.startsWith('consent.') && canonicalField !== 'consent.communications') || canonicalField === 'custom.freeText';
     let outcome: any;
     let diagnosticReason: string | undefined;
     let band = planned.band;
 
+    // ── Deterministic salary promotion ─────────────────────────────────────────
+    // Salary-family fields are hard-gated to the review band by getConfidenceBand
+    // (a safety default for missing values). But when the user has an explicit
+    // salary in their profile, the answer is fully deterministic — the same as
+    // email or phone. Forcing review on these produced a popup entry that was
+    // never applied ("Detected. Mapped. Never completed."). Promote them to auto
+    // ONLY when there is an explicit non-empty profile value AND a high-confidence
+    // classification AND a plain text-style control (no risky option mapping).
+    const isSalaryFamily = canonicalField === 'preferences.salary' || canonicalField === 'preferences.expectedCTC' || canonicalField === 'employment.currentCTC';
+    if (isSalaryFamily && typeof planned.value === 'string' && planned.value.trim() !== '' && planned.prediction.confidence >= 0.90 && (field.control.kind === 'text' || field.control.kind === 'textarea' || field.control.kind === 'combobox')) {
+      planned.band = 'auto';
+      band = 'auto';
+    }
+
     if (!planned.value && !isManualEntry) {
-      band = 'skip';
-      outcome = 'skipped';
-      diagnosticReason = 'no-answer';
+      // A prediction existed and an answer existed in the profile, but the value
+      // could not be mapped onto this control's options (e.g. a 1–5 rating select
+      // for a textual technical answer). Do NOT silently skip: surface it for
+      // review so the popup shows the REAL question instead of dropping it. Only
+      // skip when there was genuinely no answer/resolution to begin with.
+      const hasProfileAnswer = Boolean(planned.prediction.recommendedAnswer);
+      if (hasProfileAnswer && (field.control.kind === 'select' || field.control.kind === 'radio' || field.control.kind === 'checkbox')) {
+        band = 'review';
+        outcome = 'mapped';
+        diagnosticReason = 'no-matching-option';
+      } else {
+        band = 'skip';
+        outcome = 'skipped';
+        diagnosticReason = 'no-answer';
+      }
     } else if (isManualEntry) {
       band = 'review';
-      outcome = 'planned';
+      outcome = 'mapped';
       diagnosticReason = 'sensitive-review-required';
       // For consent checkboxes, default the planned value to true if not set,
       // so the user can review and approve it.
@@ -581,16 +856,18 @@ export function predictControls(
 
     const isUserEdited = field.control.element instanceof HTMLElement ? field.control.element.dataset.uaEdited === 'true' : false;
 
-    if (!diagnosticReason && (band === 'auto' || band === 'review') || isManualEntry) {
+    // A field must only consume a multi-instance index when it actually produced a usable
+    // answer. Previously `&&` bound tighter than `||`, so any manual-entry field consumed an
+    // index even when it was skipped/diagnostic — shifting subsequent employment/education
+    // instances. Group explicitly: consume when (no diagnostic + auto/review) OR (a manual
+    // entry that still produced a usable answer, i.e. no diagnostic skip reason).
+    if ((!diagnosticReason && (band === 'auto' || band === 'review')) || (isManualEntry && !diagnosticReason)) {
       consumedFields.set(canonicalField, instanceIndex + 1);
     }
 
     const uselessLabels = ['your answer', 'your email address', 'choose', 'select', 'required'];
     const isUseful = (t?: string) => t && t.length > 1 && !uselessLabels.includes(t.toLowerCase().trim());
-    const displayLabel = (isUseful(field.context.label) ? field.context.label : undefined)
-      || (isUseful(field.context.nearbyText) ? field.context.nearbyText : undefined)
-      || (isUseful(field.context.placeholder) ? field.context.placeholder : undefined)
-      || (isUseful(field.context.ariaLabel) ? field.context.ariaLabel : undefined)
+    const displayLabel = (isUseful(field.context.questionText) ? field.context.questionText : undefined)
       || canonicalField;
 
     plannedFills.push({
@@ -600,62 +877,136 @@ export function predictControls(
       value: planned.value,
       band: isUserEdited ? 'skip' : band,
       isUserEdited,
-      outcome: isUserEdited ? 'user_edited' : (outcome || 'planned'),
+      status: isUserEdited ? 'SKIPPED' : (outcome === 'skipped' ? 'SKIPPED' : 'READY'),
       diagnosticReason: isUserEdited ? 'user-edited' : diagnosticReason,
     });
+    
+    // We set activeFieldId in beginTrace (called in collector), but map loops are synchronous so this works
+    // However, since we process fields in bulk, we need to explicitly set activeFieldId for PipelineObserver.
+    // Instead of adding a new method, we can just record it directly if we had a setTrace method, 
+    // but we can just use a hack: PipelineObserver.beginTrace handles activeFieldId.
+    // Wait, the inspector relies on `this.activeFieldId`. Since `planControlFill` was called synchronously earlier,
+    // we should have recorded it there. Actually, let's just use `recordFinal` by calling a new method `setActiveFieldId` or we just ignore `activeFieldId` and pass it to `recordFinal`.
+    // I will add fieldId to recordFinal in inspector.ts later. For now, just call it.
+    PipelineObserver.recordFinal(field.fieldId, canonicalField, planned.prediction.confidence, isUserEdited ? 'SKIP' : (band === 'auto' ? 'AUTO_FILL' : (band === 'review' ? 'REVIEW' : 'SKIP')), 0);
   }
 
   return plannedFills;
 }
 
 export async function applyConfirmedFills(
-  fills: Array<{ fieldId: string; value: string | string[] | boolean }>,
-  fields: Array<{ fieldId: string; control: ControlTarget }>
-): Promise<Array<{ fieldId: string; previousValue: any; outcome: import('../shared/types').FillOutcome; diagnosticReason?: string }>> {
+  fills: Array<Partial<import('../shared/types').PlannedFill> & { fieldId: string; value: string | string[] | boolean }>,
+  fields: Array<{ fieldId: string; control: ControlTarget }>,
+  onStateChange: (fill: import('../shared/types').PlannedFill) => void
+): Promise<Array<{ fieldId: string; previousValue: any; outcome: import('../shared/types').FieldExecutionState; diagnosticReason?: string }>> {
   const results = [];
 
-  for (const fill of fills) {
+  for (let fill of fills) {
+    fill = { ...fill }; // Clone to mutate state locally and broadcast safely
     const target = fields.find(f => f.fieldId === fill.fieldId);
-    if (!target) continue;
+    if (!target) {
+      fill.status = 'FAILED';
+      fill.diagnosticReason = 'ELEMENT_REMOVED';
+      onStateChange(fill as import('../shared/types').PlannedFill);
+      results.push({ fieldId: fill.fieldId, previousValue: null, outcome: fill.status, diagnosticReason: fill.diagnosticReason });
+      continue;
+    }
+
+    fill.status = 'ATTEMPTING';
+    onStateChange(fill as import('../shared/types').PlannedFill);
 
     try {
       const adapter = getAdapter(target.control);
       if (!adapter) {
-        results.push({ fieldId: fill.fieldId, previousValue: null, outcome: 'unsupported' as const, diagnosticReason: 'no-adapter' });
+        fill.status = 'FAILED';
+        fill.diagnosticReason = 'UNSUPPORTED';
+        fill.subreason = 'no-adapter';
+        onStateChange(fill as import('../shared/types').PlannedFill);
+        results.push({ fieldId: fill.fieldId, previousValue: null, outcome: fill.status, diagnosticReason: fill.diagnosticReason });
         continue;
       }
+      fill.adapterName = adapter.name;
       
       const el = target.control.element as HTMLInputElement;
       
-      // Smart scrolling: only scroll if the field isn't comfortably in the viewport
+      // Smart scrolling
       const rect = el.getBoundingClientRect();
       const isInView = rect.top >= 150 && rect.bottom <= (window.innerHeight - 150);
       if (!isInView) {
         el.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
         await new Promise(resolve => setTimeout(resolve, 350));
       }
+      
       let prevValue: any = el.value;
-      if (target.control.kind === 'checkbox' || target.control.kind === 'radio') prevValue = el.checked;
+      if (target.control.kind === 'checkbox' || target.control.kind === 'radio') {
+        prevValue = el.checked;
+      } else if (target.control.kind === 'combobox') {
+        prevValue = getComboboxDisplayValue(el);
+      }
 
+      fill.attemptNumber = 1;
+      const startTime = performance.now();
       const applied = adapter.apply(target.control, Array.isArray(fill.value) ? fill.value[0] : fill.value);
       
       if (applied) {
-        const verification = await adapter.verify(target.control, Array.isArray(fill.value) ? fill.value[0] : fill.value);
-        results.push({ fieldId: fill.fieldId, previousValue: prevValue, outcome: verification.outcome, diagnosticReason: verification.diagnosticReason });
+        fill.status = 'VERIFYING';
+        onStateChange(fill as import('../shared/types').PlannedFill);
         
-        if (verification.outcome === 'verified' || verification.outcome === 'applied_unverified') {
+        let valueToVerify = Array.isArray(fill.value) ? fill.value[0] : fill.value;
+        let verification = await adapter.verify(target.control, valueToVerify);
+
+        if (verification.outcome === 'FAILED' && adapter.retryApply) {
+          fill.attemptNumber = 2;
+          onStateChange(fill as import('../shared/types').PlannedFill);
+          const retried = await adapter.retryApply(target.control, valueToVerify);
+          if (retried) {
+            verification = await adapter.verify(target.control, valueToVerify);
+          }
+        }
+
+        fill.status = verification.outcome;
+        fill.diagnosticReason = verification.diagnosticReason;
+        fill.expectedValue = verification.expectedValue;
+        fill.actualDOMValue = verification.actualDOMValue;
+        fill.rawDOMValue = verification.rawDOMValue;
+        fill.normalizedDOMValue = verification.normalizedDOMValue;
+        
+        onStateChange(fill as import('../shared/types').PlannedFill);
+        
+        const executionTimeMs = performance.now() - startTime;
+        PipelineObserver.recordExecution(fill.fieldId, {
+          adapter: adapter.name,
+          retries: fill.attemptNumber - 1,
+          expectedValue: fill.expectedValue || '',
+          rawDOMValue: fill.rawDOMValue || '',
+          normalizedDOMValue: fill.normalizedDOMValue || '',
+          timeMs: executionTimeMs,
+          failureReason: fill.diagnosticReason
+        });
+        results.push({ fieldId: fill.fieldId, previousValue: prevValue, outcome: fill.status, diagnosticReason: fill.diagnosticReason as string });
+        
+        if (fill.status === 'VERIFIED_SUCCESS') {
           el.classList.add('ua-auto-fill');
           el.style.outline = '2px solid #22c55e';
-          // Add a short premium delay between each field so the user can watch the "magic" happen live
           await new Promise(resolve => setTimeout(resolve, 150));
         } else {
+          el.classList.add('ua-verify-failed');
           el.style.outline = '2px solid #f97316';
+          el.dispatchEvent(new CustomEvent('ua:fill-verification', { bubbles: true, detail: { status: 'failed', reason: fill.diagnosticReason ?? 'unknown' } }));
         }
       } else {
-         results.push({ fieldId: fill.fieldId, previousValue: prevValue, outcome: 'verification_failed' as const, diagnosticReason: 'apply-failed' });
+         fill.status = 'FAILED';
+         fill.diagnosticReason = 'EXCEPTION';
+         fill.subreason = 'apply-returned-false';
+         onStateChange(fill as import('../shared/types').PlannedFill);
+         results.push({ fieldId: fill.fieldId, previousValue: prevValue, outcome: fill.status, diagnosticReason: fill.diagnosticReason });
       }
-    } catch (err) {
-      results.push({ fieldId: fill.fieldId, previousValue: null, outcome: 'verification_failed' as const, diagnosticReason: 'exception' });
+    } catch (err: any) {
+      fill.status = 'FAILED';
+      fill.diagnosticReason = 'EXCEPTION';
+      fill.subreason = err.message || String(err);
+      onStateChange(fill as import('../shared/types').PlannedFill);
+      results.push({ fieldId: fill.fieldId, previousValue: null, outcome: fill.status, diagnosticReason: 'exception' });
       console.warn(`[Universal Autofill] Error applying field ${fill.fieldId}:`, err);
     }
   }
@@ -663,9 +1014,12 @@ export async function applyConfirmedFills(
   return results;
 }
 
-export function analyzeControls(fields: Array<{ fieldId: string; context: FieldContext }>, profile: ProfileRecord) {
-  return fields.map((field) => ({
-    fieldId: field.fieldId,
-    prediction: analyzeField(field.context, profile),
-  }));
+export function analyzeControls(fields: Array<{ fieldId: string; context: ExtractedQuestion }>, profile: ProfileRecord) {
+  return fields.map((field) => {
+    PipelineObserver.setActiveTrace(field.fieldId);
+    return {
+      fieldId: field.fieldId,
+      prediction: analyzeField(field.context, profile),
+    };
+  });
 }

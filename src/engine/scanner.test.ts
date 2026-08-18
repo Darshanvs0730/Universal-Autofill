@@ -37,6 +37,33 @@ describe('scanner', () => {
     expect(targets.some(t => t.control.element.id === 'test-default-args')).toBe(true);
   });
 
+  it('H11: pure attribute churn (class toggles) lets the quiet window resolve', async () => {
+    // Regression for H11: the observer used to watch attributes:true, so a spinner/animation
+    // toggling classes reset the 200ms timer forever and the scan ran to the 3s hard cap.
+    const spinner = document.createElement('div');
+    document.body.appendChild(spinner);
+
+    const promise = waitForMutationQuietWindow(200, 3000);
+    let resolved = false;
+    promise.then(() => { resolved = true; });
+
+    // Churn ONLY attributes (class), the way an animation/aria-live region would, well within
+    // the 200ms window each time — this must NOT keep resetting the quiet timer.
+    for (let i = 0; i < 5; i++) {
+      spinner.className = `spin-${i}`;
+      spinner.setAttribute('aria-busy', i % 2 === 0 ? 'true' : 'false');
+      vi.advanceTimersByTime(30);
+      await Promise.resolve();
+    }
+    expect(resolved).toBe(false); // still within the first 200ms of quiet
+
+    // No structural mutation occurred, so 200ms after the last attribute churn it should resolve
+    // (rather than being pinned to the 3s hard cap).
+    vi.advanceTimersByTime(210);
+    await Promise.resolve();
+    expect(resolved).toBe(true);
+  });
+
   it('waitForMutationQuietWindow handles async elements', async () => {
     const promise = waitForMutationQuietWindow(200, 3000);
     let resolved = false;

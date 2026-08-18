@@ -24,7 +24,7 @@ function StatusChip({ children }: { children: ReactNode }) {
 
 function ReviewStats({ session }: { session?: AutofillSession }) {
   const detected = session?.results.length || 0;
-  const filled = session?.results.filter((r) => r.outcome === 'verified' || r.outcome === 'applied_unverified').length || 0;
+  const filled = session?.results.filter((r) => r.outcome === 'VERIFIED_SUCCESS').length || 0;
   const needReview = session?.results.filter((r) => r.band === 'review').length || 0;
   const avgConfidence = session?.results.length
     ? Math.round(session.results.reduce((acc, r) => acc + (r.prediction?.confidence || 0), 0) / session.results.length * 100)

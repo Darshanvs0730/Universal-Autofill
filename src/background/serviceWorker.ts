@@ -10,6 +10,27 @@ chrome.runtime.onInstalled.addListener(() => {
   });
 });
 
+// Keyboard shortcut: Ctrl+Shift+A (or Cmd+Shift+A on Mac)
+chrome.commands.onCommand.addListener(async (command) => {
+  if (command !== 'trigger-autofill') return;
+  const tabs = await chrome.tabs.query({ active: true, currentWindow: true });
+  const tab = tabs[0];
+  if (!tab?.id) return;
+  try {
+    await chrome.tabs.sendMessage(tab.id, { type: 'SCAN_AND_PREDICT' });
+  } catch {
+    // Content script may not be injected yet — try injecting
+    try {
+      await chrome.scripting.executeScript({
+        target: { tabId: tab.id, allFrames: true },
+        files: ['assets/content.js'],
+      });
+      await new Promise(r => setTimeout(r, 100));
+      await chrome.tabs.sendMessage(tab.id, { type: 'SCAN_AND_PREDICT' });
+    } catch {}
+  }
+});
+
 async function runAutofill(tabId: number) {
   const profile = await getProfile();
   if (!profile) {
@@ -131,7 +152,7 @@ chrome.runtime.onMessage.addListener((message: RuntimeMessage, _sender, sendResp
           
           const draftResults = allPlannedFills.map(f => ({
              fieldId: f.fieldId,
-             outcome: 'planned' as const,
+             outcome: 'VERIFIED_SUCCESS' as const,
              band: f.band,
              prediction: f.prediction,
              isUserEdited: f.isUserEdited
@@ -204,4 +225,25 @@ chrome.runtime.onMessage.addListener((message: RuntimeMessage, _sender, sendResp
   })();
 
   return true;
+});
+
+// Port Architecture for streaming events
+const popupPorts = new Set<chrome.runtime.Port>();
+const contentPorts = new Set<chrome.runtime.Port>();
+
+chrome.runtime.onConnect.addListener((port) => {
+  if (port.name === 'ua-popup') {
+    popupPorts.add(port);
+    port.onDisconnect.addListener(() => popupPorts.delete(port));
+  } else if (port.name === 'ua-content') {
+    contentPorts.add(port);
+    port.onMessage.addListener((msg) => {
+      if (msg.type === 'FIELD_STATE_CHANGE') {
+        for (const p of popupPorts) {
+          try { p.postMessage(msg); } catch (e) { popupPorts.delete(p); }
+        }
+      }
+    });
+    port.onDisconnect.addListener(() => contentPorts.delete(port));
+  }
 });

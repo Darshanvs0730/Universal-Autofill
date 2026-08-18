@@ -8,7 +8,7 @@ describe('validation', () => {
       fieldId: 'f1',
       prediction: { canonicalField: 'personal.firstName', recommendedAnswer: 'John', confidence: 0.9, reasoning: '', source: 'rules' },
       band: 'auto',
-      outcome: 'verified',
+      outcome: 'VERIFIED_SUCCESS',
     };
     expect(isSafeToApply(result)).toBe(true);
   });
@@ -18,7 +18,7 @@ describe('validation', () => {
       fieldId: 'f2',
       prediction: { canonicalField: 'personal.firstName', recommendedAnswer: 'John', confidence: 0.9, reasoning: '', source: 'rules' },
       band: 'auto',
-      outcome: 'attempted',
+      outcome: 'FAILED',
     };
     expect(isSafeToApply(result)).toBe(false);
   });

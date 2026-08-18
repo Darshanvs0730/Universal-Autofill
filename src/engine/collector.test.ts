@@ -14,7 +14,7 @@ describe('collector', () => {
 
     const fields = collectTargets();
     expect(fields.length).toBeGreaterThanOrEqual(2);
-    expect(fields[0]?.context.label).toContain('Email');
+    expect(fields[0]?.context.questionText).toContain('Email');
   });
 
   it('skips password fields', () => {
@@ -53,5 +53,33 @@ describe('collector', () => {
     const iframeField = fields.find(f => f.control.kind === 'iframe');
     expect(iframeField).toBeDefined();
     expect(iframeField?.fieldId).toContain('iframe-cross-origin');
+  });
+
+  it('extracts aria-labelledby label across Shadow DOM boundary using getRootNode', () => {
+    // Setup a shadow DOM environment
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const shadow = host.attachShadow({ mode: 'open' });
+    
+    // The label is inside the shadow root
+    const label = document.createElement('label');
+    label.id = 'shadow-label';
+    label.textContent = 'Custom Country Selection';
+    
+    // The input is also inside the shadow root and points to the label
+    const input = document.createElement('input');
+    input.setAttribute('role', 'combobox');
+    input.setAttribute('aria-labelledby', 'shadow-label');
+    
+    shadow.appendChild(label);
+    shadow.appendChild(input);
+
+    const fields = collectTargets();
+    const field = fields.find(f => f.control.element === input);
+    
+    expect(field).toBeDefined();
+    expect(field?.context.questionText).toBe('Custom Country Selection');
+    
+    document.body.removeChild(host);
   });
 });
